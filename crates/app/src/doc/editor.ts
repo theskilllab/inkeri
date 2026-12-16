@@ -8,6 +8,7 @@
 import { Editor, Extension } from "@tiptap/core";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import { TextSelection } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import type { Command, EditorState } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 
@@ -396,6 +397,7 @@ export function createDocEditor(
   });
 
   const live = editor;
+  keepCaretOnFocus(live.view);
   return {
     editor: live,
     getText: () => outbound(sourceOf(live.state)),
@@ -501,4 +503,22 @@ export function createDocEditor(
     },
     destroy: () => live.destroy(),
   };
+}
+
+/** WebKit puts the caret at the start of the page when focus comes back to it,
+ * as it does when a dialog closes. Unless a click says where the caret goes,
+ * it belongs where it was. */
+function keepCaretOnFocus(view: EditorView): void {
+  // A tap on an iPad gives focus only after the finger is lifted.
+  const AFTER_TAP = 700;
+  let pointer = -AFTER_TAP;
+  for (const name of ["pointerdown", "pointerup", "pointercancel"]) {
+    view.dom.addEventListener(name, (event) => {
+      pointer = event.timeStamp;
+    });
+  }
+  view.dom.addEventListener("focus", (event) => {
+    // ProseMirror's own focus writes its selection back to the page.
+    if (event.timeStamp - pointer > AFTER_TAP) view.focus();
+  });
 }

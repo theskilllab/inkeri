@@ -2740,6 +2740,36 @@ dialog.prompt-dialog {
   font-size: var(--fs-ui);
 }
 
+.prompt-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: calc(-1 * var(--s2, 8px));
+}
+
+.prompt-choices[hidden] {
+  display: none;
+}
+
+.prompt-choice {
+  max-width: 100%;
+  min-height: 32px;
+  padding: 0 var(--s3);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prompt-choice:hover {
+  color: var(--ink);
+  border-color: var(--ink-2);
+}
+
 /* Network panel ------------------------------------------------------------ */
 
 .network-body {

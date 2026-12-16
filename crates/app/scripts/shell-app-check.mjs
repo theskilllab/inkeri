@@ -125,6 +125,15 @@ try {
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelector("#breadcrumb").innerText === "Shed / Tools");
   check("a page can be moved to a new folder", true);
+  await menu("Tools", "Move to folder");
+  await page.locator(".prompt-choice", { hasText: /^Garden$/ }).click();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#breadcrumb").innerText === "Garden / Tools");
+  check("a page can be moved to a suggested folder", true);
+  await menu("Tools", "Move to folder");
+  await page.keyboard.type("Shed");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#breadcrumb").innerText === "Shed / Tools");
 
   // Settings lines stay out of sight until asked for
   await page.locator("#pages-list .page-row", { hasText: "Seeds" }).click();
@@ -200,6 +209,13 @@ try {
   await page.locator('.prompt-dialog input[name="label"]').fill("the heap");
   await page.keyboard.press("Enter");
   await page.waitForSelector('.odoc-link[data-target="Compost"]');
+  check("a link goes in at the caret", await page.evaluate(() => document.querySelector(".ProseMirror").innerText.trim().endsWith("the heap")));
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.waitForSelector("dialog.palette[open]");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("dialog.palette", { state: "detached" });
+  await page.keyboard.type(" here");
+  check("closing a dialog keeps the caret", await page.evaluate(() => document.querySelector(".ProseMirror").innerText.trim().endsWith("the heap here")));
   await saved();
   await page.locator('.odoc-link[data-target="Compost"]').click({ modifiers: ["ControlOrMeta"] });
   await page.locator(".toast-action", { hasText: "Create it" }).click();

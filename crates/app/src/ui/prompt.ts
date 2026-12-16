@@ -8,7 +8,7 @@ export interface PromptField {
   label: string;
   value?: string;
   placeholder?: string;
-  /** Offered while typing. */
+  /** Offered below the field, narrowed while typing. */
   suggestions?: string[];
   /** The form can be sent with this left empty. */
   optional?: boolean;
@@ -36,18 +36,12 @@ export function promptDialog(
       const input = create("input");
       input.type = "text";
       input.name = field.name;
-      input.value = field.value ?? "";
+      input.defaultValue = field.value ?? "";
       input.placeholder = field.placeholder ?? "";
       input.autocomplete = "off";
-      if (field.suggestions?.length) {
-        const list = create("datalist");
-        list.id = `prompt-${field.name}`;
-        for (const value of field.suggestions) list.append(new Option(value, value));
-        input.setAttribute("list", list.id);
-        label.append(list);
-      }
       label.append(input);
       form.append(label);
+      if (field.suggestions?.length) form.append(choices(input, field.suggestions));
       return input;
     });
 
@@ -93,4 +87,34 @@ export function promptDialog(
     inputs[0]?.focus();
     inputs[0]?.select();
   });
+}
+
+/** Buttons that fill in `input`. Not a `<datalist>`: in WebKit, its list
+ * swallows the Enter that should send the form. */
+function choices(input: HTMLInputElement, values: string[]): HTMLElement {
+  const row = create("div", "prompt-choices");
+  const show = () => {
+    const typed = input.value.trim().toLowerCase();
+    // What the field was opened with is no search.
+    const wanted = input.value === input.defaultValue ? "" : typed;
+    const shown = values.filter(
+      (value) => value.toLowerCase().includes(wanted) && value.toLowerCase() !== typed,
+    );
+    row.replaceChildren(
+      ...shown.slice(0, 8).map((value) => {
+        const button = create("button", "prompt-choice", value);
+        button.type = "button";
+        button.addEventListener("click", () => {
+          input.value = value;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+        });
+        return button;
+      }),
+    );
+    row.hidden = shown.length === 0;
+  };
+  input.addEventListener("input", show);
+  show();
+  return row;
 }
