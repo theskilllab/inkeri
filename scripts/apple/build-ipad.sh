@@ -22,6 +22,14 @@ npm run tauri -- icon src-tauri/icons/source/ios.svg --ios-color '#0E5259' --out
 cp "$icons"/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
 # Tauri has no setting for a privacy manifest, so it is put into the project.
 cp src-tauri/PrivacyInfo.xcprivacy src-tauri/gen/apple/*_iOS/
+# Nor for the system libraries the networking code reads the DNS servers with.
+spec=src-tauri/gen/apple/project.yml
+awk '{ print } /^ *- sdk: WebKit\.framework$/ {
+  sub(/WebKit\.framework/, "SystemConfiguration.framework"); print
+  sub(/SystemConfiguration\.framework/, "libresolv.tbd"); print
+}' "$spec" >"$spec.new"
+mv "$spec.new" "$spec"
+grep -q 'sdk: libresolv.tbd' "$spec"
 (cd src-tauri/gen/apple && xcodegen generate --spec project.yml)
 
 # Tauri makes a keychain from these and deletes it again. It would switch to
