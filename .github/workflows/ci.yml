@@ -1,0 +1,195 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ !github.event.pull_request.draft }}
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            app:
+              - "crates/**"
+              - "Cargo.toml"
+              - "Cargo.lock"
+              - "rust-toolchain.toml"
+              - ".github/workflows/ci.yml"
+              # Workflow edits that affect tauri-linux must test themselves
+              # in CI rather than land unvalidated.
+
+  rust:
+    name: rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ !github.event.pull_request.draft }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Check
+        run: cargo check --workspace --all-targets
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    # A healthy run takes about 4 minutes. Hangs seen so far: the WebKit apt
+    # install crawling on the Azure mirror (run 42106431190, 14 min mid-install)
+    # and the Chromium check never exiting (runs 42017073229, 42022278988).
+    # Each slow step has its own cap below so a hang fails fast; this ceiling
+    # only backstops the steps that have none.
+    timeout-minutes: 12
+    if: ${{ !github.event.pull_request.draft }}
+    env:
+      # The WebKit job below installs its own browser; npm ci must not fetch
+      # every Playwright browser (hundreds of MB per run).
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/app/package-lock.json
+      - name: Install
+        run: npm ci
+        working-directory: crates/app
+      - name: Build
+        run: npm run build
+        working-directory: crates/app
+      - name: Pages adapter contract check
+        run: npm run test:pages
+        working-directory: crates/app
+      - name: Import-from-zip check
+        run: npm run test:import
+        working-directory: crates/app
+      - name: Editor text/document loop
+        run: npm run test:doc
+        working-directory: crates/app
+      - uses: browser-actions/setup-chrome@48ad923757ca74d66703209fe939badbdf80f2f4 # v2.2.0
+        id: chrome
+      - name: Browser regression check
+        timeout-minutes: 4
+        run: npm run test:browser
+        working-directory: crates/app
+      - name: Editor browser checks
+        timeout-minutes: 4
+        run: npm run test:doc-browser && npm run test:doc-app && npm run test:shell
+        working-directory: crates/app
+        env:
+          CHROMIUM: ${{ steps.chrome.outputs.chrome-path }}
+      # Sync between devices: two local services on loopback, no relay.
+      - name: Build the sync service
+        run: cargo build -p inkeri-p2p
+      - name: Live editing and pairing checks
+        timeout-minutes: 6
+        run: npm run test:live && npm run test:space && npm run test:live-app && npm run test:space-app
+        working-directory: crates/app
+        env:
+          CHROMIUM: ${{ steps.chrome.outputs.chrome-path }}
+      # WKWebView is what Tauri renders in on macOS/iOS, so the WASM bridge
+      # and the keyboard regressions are proven against WebKit.
+      - name: Restore WebKit browser cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ hashFiles('crates/app/package-lock.json') }}
+      - name: Install WebKit
+        timeout-minutes: 5
+        run: npx playwright install --with-deps webkit
+        working-directory: crates/app
+      - name: WebKit regression check
+        timeout-minutes: 4
+        run: npm run test:webkit
+        working-directory: crates/app
+
+  tauri-linux:
+    name: tauri-linux
+    needs: changes
+    # ubuntu-latest is drifting to Ubuntu 26 (runner-images#14748) where the
+    # cached-apt install silently produced 0 packages (full run 41997851086);
+    # pin the 24.04 image this package set is proven on.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    if: ${{ !github.event.pull_request.draft && needs.changes.outputs.app == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            crates/app/src-tauri -> crates/app/src-tauri/target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Cached Tauri system packages; a cold apt-get install costs ~14.5 min.
+      - uses: awalsh128/cache-apt-pkgs-action@9b0ebd2696a96af6cadc7d8863f1facc97353a82 # v2.0.4
+        with:
+          packages: libwebkit2gtk-4.1-dev clang pkg-config
+          # v2 sidesteps the empty v1 cache written by the failed 41997851086 run.
+          version: 2
+      # Fail within seconds if the cached install ever comes back empty
+      # (the silent 0-packages failure mode of run 41997851086) instead of
+      # paying for a full clippy to discover it and poisoning the cache.
+      - name: Verify apt packages present
+        run: pkg-config --exists webkit2gtk-4.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/app/package-lock.json
+      - name: Install
+        run: npm ci
+        working-directory: crates/app
+      # tauri::generate_context! embeds frontendDist at compile time, so the
+      # shell cannot be compiled before the web bundle exists.
+      - name: Build web bundle
+        run: npm run build
+        working-directory: crates/app
+      - name: Shell clippy
+        run: cargo clippy --all-targets -- -D warnings
+        working-directory: crates/app/src-tauri
+      - name: Shell tests
+        run: cargo test
+        working-directory: crates/app/src-tauri

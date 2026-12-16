@@ -1,0 +1,786 @@
+//! Devices that hold notes and sync them with each other over iroh.
+//!
+//! A [`Node`] is one device: an iroh endpoint with a key, holding any number
+//! of notes by name. Two nodes that both hold a note of the same name sync it
+//! when one connects to the other; every edit on either side then reaches the
+//! other. Devices are dialled by their public key, and iroh finds a direct
+//! path or falls back to a relay.
+//!
+//! This is a spike. There is no access control beyond knowing a note's name.
+//! iroh encrypts the connection from one device to the other; for a machine
+//! that keeps notes without being able to read them, see [`crate::blind`].
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use automerge::{ChangeHash, sync};
+use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
+use iroh::protocol::{AcceptError, ProtocolHandler, Router};
+use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
+use tokio::sync::{mpsc, watch};
+
+use crate::note::{Note, NoteError, Spliced};
+
+/// The protocol name devices use to find this service on each other.
+pub const ALPN: &[u8] = b"inkeri/note-sync/1";
+
+/// Frames above this size are refused. A sync message for a large note is
+/// far below it.
+pub(crate) const MAX_FRAME: usize = 64 * 1024 * 1024;
+
+/// A note name is sent first on every stream; it is short.
+const MAX_NAME: usize = 256;
+
+/// The name [`Peer`] gives its one note.
+const SINGLE: &str = "note";
+
+#[derive(Debug, thiserror::Error)]
+pub enum PeerError {
+    #[error("could not start the endpoint: {0}")]
+    Bind(String),
+    #[error("could not connect: {0}")]
+    Connect(String),
+    #[error("this device does not hold a note named {0}")]
+    NoSuchNote(String),
+    #[error(transparent)]
+    Note(#[from] NoteError),
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[derive(Debug)]
+struct Shared {
+    note: Mutex<Note>,
+    /// Goes up on every change to the note, local or remote.
+    version: watch::Sender<u64>,
+    /// The devices this note is syncing with right now.
+    links: watch::Sender<Vec<EndpointId>>,
+}
+
+impl Shared {
+    fn new(note: Note) -> Arc<Self> {
+        Arc::new(Self {
+            note: Mutex::new(note),
+            version: watch::channel(0).0,
+            links: watch::channel(Vec::new()).0,
+        })
+    }
+
+    fn note(&self) -> MutexGuard<'_, Note> {
+        lock(&self.note)
+    }
+
+    fn bump(&self) {
+        self.version.send_modify(|version| *version += 1);
+    }
+}
+
+/// Removes the device from the note's links when its session ends.
+struct Linked {
+    shared: Arc<Shared>,
+    remote: EndpointId,
+}
+
+impl Linked {
+    fn new(shared: Arc<Shared>, remote: EndpointId) -> Self {
+        shared.links.send_modify(|links| links.push(remote));
+        Self { shared, remote }
+    }
+}
+
+impl Drop for Linked {
+    fn drop(&mut self) {
+        self.shared.links.send_modify(|links| {
+            if let Some(index) = links.iter().position(|id| *id == self.remote) {
+                links.remove(index);
+            }
+        });
+    }
+}
+
+type Notes = Mutex<HashMap<String, Arc<Shared>>>;
+
+/// How a node can be reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// The n0 public relays and address lookup: other devices can dial this
+    /// one by its id alone, from anywhere.
+    Internet,
+    /// No relay and no lookup. Other devices need this one's full address;
+    /// nothing leaves the local network. Used by tests.
+    Direct,
+}
+
+/// One note held by a [`Node`]. Cloning gives another handle to the same note.
+#[derive(Debug, Clone)]
+pub struct Handle {
+    shared: Arc<Shared>,
+}
+
+impl Handle {
+    pub fn text(&self) -> String {
+        self.shared.note().text()
+    }
+
+    /// False until a joining device has received the note.
+    pub fn is_ready(&self) -> bool {
+        self.shared.note().is_ready()
+    }
+
+    /// The text together with the version it stands for.
+    pub fn snapshot(&self) -> (String, Vec<ChangeHash>) {
+        let mut note = self.shared.note();
+        (note.text(), note.heads())
+    }
+
+    /// Records one editor edit; see [`Note::splice_from`].
+    pub fn splice_from(
+        &self,
+        base: &[ChangeHash],
+        start: usize,
+        delete: usize,
+        insert: &str,
+    ) -> Result<(Spliced, String), PeerError> {
+        let (spliced, text) = {
+            let mut note = self.shared.note();
+            let spliced = note.splice_from(base, start, delete, insert)?;
+            let text = note.text();
+            (spliced, text)
+        };
+        if delete > 0 || !insert.is_empty() {
+            self.shared.bump();
+        }
+        Ok((spliced, text))
+    }
+
+    /// Records an edit made to the copy taken at `base`; see
+    /// [`Note::set_text_from`].
+    pub fn set_text_from(&self, base: &[ChangeHash], text: &str) -> Result<bool, PeerError> {
+        let changed = self.shared.note().set_text_from(base, text)?;
+        if changed {
+            self.shared.bump();
+        }
+        Ok(changed)
+    }
+
+    /// Records an edit by a caller that holds the current text; see
+    /// [`Note::set_text`].
+    pub fn set_text(&self, text: &str) -> Result<bool, PeerError> {
+        let changed = self.shared.note().set_text(text)?;
+        if changed {
+            self.shared.bump();
+        }
+        Ok(changed)
+    }
+
+    /// Records a whole text that was an edit of the copy taken at `base`;
+    /// see [`Note::replace_from`]. Also returns the text after merging.
+    pub fn replace_from(
+        &self,
+        base: &[ChangeHash],
+        text: &str,
+    ) -> Result<(Spliced, String), PeerError> {
+        let (spliced, merged, changed) = {
+            let mut note = self.shared.note();
+            let before = note.heads();
+            let spliced = note.replace_from(base, text)?;
+            let changed = spliced.heads != before;
+            (spliced, note.text(), changed)
+        };
+        if changed {
+            self.shared.bump();
+        }
+        Ok((spliced, merged))
+    }
+
+    /// The changes a copy at `version` lacks, with the version this note
+    /// is at; see [`Note::changes_after`].
+    pub fn changes_after(&self, version: &[ChangeHash]) -> (Option<Vec<u8>>, Vec<ChangeHash>) {
+        let mut note = self.shared.note();
+        (note.changes_after(version), note.heads())
+    }
+
+    /// Takes in changes from another device; see [`Note::absorb`]. Returns
+    /// the version before and after.
+    pub fn absorb(&self, changes: &[u8]) -> Result<(Vec<ChangeHash>, Vec<ChangeHash>), PeerError> {
+        let (before, after) = {
+            let mut note = self.shared.note();
+            let before = note.heads();
+            note.absorb(changes)?;
+            (before, note.heads())
+        };
+        if before != after {
+            self.shared.bump();
+        }
+        Ok((before, after))
+    }
+
+    /// Sets a top-level entry; see [`Note::put_entry`].
+    pub fn put_entry(&self, key: &str, value: &str) -> Result<bool, PeerError> {
+        let changed = self.shared.note().put_entry(key, value)?;
+        if changed {
+            self.shared.bump();
+        }
+        Ok(changed)
+    }
+
+    pub fn entries(&self) -> Vec<(String, String)> {
+        self.shared.note().entries()
+    }
+
+    /// The note with its history, for storing.
+    pub fn save(&self) -> Vec<u8> {
+        self.shared.note().save()
+    }
+
+    /// Changes whenever the note does, whether edited here or by another
+    /// device.
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.shared.version.subscribe()
+    }
+
+    /// The devices this note is syncing with right now, each once. (Two
+    /// devices that dialled each other have two sessions for the note.)
+    pub fn links(&self) -> Vec<EndpointId> {
+        let mut links = self.shared.links.borrow().clone();
+        links.sort_unstable_by_key(|id| *id.as_bytes());
+        links.dedup();
+        links
+    }
+
+    /// Changes whenever a device starts or stops syncing this note.
+    pub fn link_changes(&self) -> watch::Receiver<Vec<EndpointId>> {
+        self.shared.links.subscribe()
+    }
+}
+
+/// The connection to each device this one dialled, kept so that every
+/// note shared with a device travels on the same connection. The inner lock
+/// is held while dialling, so two notes do not dial one device twice.
+type Dialled = Mutex<HashMap<EndpointId, Arc<tokio::sync::Mutex<Option<Connection>>>>>;
+
+/// One device: an endpoint holding notes by name.
+#[derive(Debug, Clone)]
+pub struct Node {
+    notes: Arc<Notes>,
+    dialled: Arc<Dialled>,
+    router: Router,
+}
+
+#[derive(Debug, Clone)]
+struct Handler {
+    notes: Arc<Notes>,
+}
+
+impl ProtocolHandler for Handler {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let remote = connection.remote_id();
+        // One connection carries every note the two devices share, each on
+        // its own stream.
+        while let Ok((send, mut recv)) = connection.accept_bi().await {
+            let notes = self.notes.clone();
+            tokio::spawn(async move {
+                // The other device says which note the stream is for first.
+                let Ok(name) = read_frame(&mut recv, MAX_NAME).await else {
+                    return;
+                };
+                let Ok(name) = String::from_utf8(name) else {
+                    return;
+                };
+                let shared = lock(&notes).get(&name).cloned();
+                if let Some(shared) = shared {
+                    let _linked = Linked::new(shared.clone(), remote);
+                    session(shared, send, recv).await;
+                }
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Starts an endpoint; see [`Node::spawn_on`] for `port`.
+pub(crate) async fn bind(
+    reach: Reach,
+    key: SecretKey,
+    port: Option<u16>,
+) -> Result<Endpoint, PeerError> {
+    let mut builder = match reach {
+        Reach::Internet => Endpoint::builder(presets::N0),
+        Reach::Direct => Endpoint::builder(presets::Minimal),
+    };
+    if let Some(port) = port {
+        builder = builder
+            .clear_ip_transports()
+            .bind_addr((std::net::Ipv4Addr::UNSPECIFIED, port))
+            .map_err(|error| PeerError::Bind(error.to_string()))?;
+    }
+    builder
+        .secret_key(key)
+        .bind()
+        .await
+        .map_err(|error| PeerError::Bind(error.to_string()))
+}
+
+impl Node {
+    pub async fn spawn(reach: Reach, key: SecretKey) -> Result<Self, PeerError> {
+        Self::spawn_on(reach, key, None).await
+    }
+
+    /// [`Node::spawn`] on a fixed UDP port (IPv4), for a machine whose
+    /// firewall or container publishes that port. Other devices can then
+    /// reach it directly, and its address is the same after a restart.
+    pub async fn spawn_on(
+        reach: Reach,
+        key: SecretKey,
+        port: Option<u16>,
+    ) -> Result<Self, PeerError> {
+        let endpoint = bind(reach, key, port).await?;
+        let notes = Arc::new(Notes::default());
+        let router = Router::builder(endpoint)
+            .accept(
+                ALPN,
+                Handler {
+                    notes: notes.clone(),
+                },
+            )
+            .spawn();
+        Ok(Self {
+            notes,
+            dialled: Arc::default(),
+            router,
+        })
+    }
+
+    /// The endpoint, for other protocols this device speaks as a caller.
+    pub(crate) fn endpoint(&self) -> &Endpoint {
+        self.router.endpoint()
+    }
+
+    /// The public key other devices dial.
+    pub fn id(&self) -> EndpointId {
+        self.router.endpoint().id()
+    }
+
+    /// The full address, including socket addresses. Needed to dial a
+    /// [`Reach::Direct`] node.
+    pub fn addr(&self) -> EndpointAddr {
+        self.router.endpoint().addr()
+    }
+
+    /// Waits until the node can be dialled by id through a relay.
+    pub async fn online(&self) {
+        self.router.endpoint().online().await;
+    }
+
+    /// Starts holding `note` under `name`. If a note of that name is already
+    /// held, that one is returned and `note` is dropped.
+    pub fn open(&self, name: &str, note: Note) -> Handle {
+        let shared = lock(&self.notes)
+            .entry(name.to_owned())
+            .or_insert_with(|| Shared::new(note))
+            .clone();
+        Handle { shared }
+    }
+
+    /// The held note of that name.
+    pub fn get(&self, name: &str) -> Option<Handle> {
+        let shared = lock(&self.notes).get(name).cloned()?;
+        Some(Handle { shared })
+    }
+
+    /// Stops holding the note. Sessions syncing it end.
+    pub fn close(&self, name: &str) {
+        if let Some(shared) = lock(&self.notes).remove(name) {
+            // Wakes the sessions; they stop when they see the note is gone.
+            shared.version.send_modify(|version| *version = u64::MAX);
+        }
+    }
+
+    /// Connects to another device and keeps the note of that name in sync
+    /// with it until the connection ends.
+    pub async fn connect(
+        &self,
+        addr: impl Into<EndpointAddr>,
+        name: &str,
+    ) -> Result<(), PeerError> {
+        let shared = lock(&self.notes)
+            .get(name)
+            .cloned()
+            .ok_or_else(|| PeerError::NoSuchNote(name.to_owned()))?;
+        let addr = addr.into();
+        let remote = addr.id;
+        let slot = lock(&self.dialled).entry(remote).or_default().clone();
+        let (connection, mut send, recv) = {
+            let mut slot = slot.lock().await;
+            let connection = match slot.as_ref() {
+                Some(connection) if connection.close_reason().is_none() => connection.clone(),
+                _ => {
+                    let connection = self
+                        .router
+                        .endpoint()
+                        .connect(addr, ALPN)
+                        .await
+                        .map_err(|error| PeerError::Connect(error.to_string()))?;
+                    *slot = Some(connection.clone());
+                    connection
+                }
+            };
+            match connection.open_bi().await {
+                Ok((send, recv)) => (connection, send, recv),
+                Err(error) => {
+                    // The connection is no use; dial again next time.
+                    *slot = None;
+                    return Err(PeerError::Connect(error.to_string()));
+                }
+            }
+        };
+        write_frame(&mut send, name.as_bytes())
+            .await
+            .map_err(PeerError::Connect)?;
+        let linked = Linked::new(shared.clone(), remote);
+        tokio::spawn(async move {
+            session(shared, send, recv).await;
+            drop(linked);
+            // The stream needs its connection for as long as it runs.
+            drop(connection);
+        });
+        Ok(())
+    }
+
+    /// The names of the notes this device holds.
+    pub fn names(&self) -> Vec<String> {
+        lock(&self.notes).keys().cloned().collect()
+    }
+
+    /// Closes the endpoint. Notes are not saved here.
+    pub async fn shutdown(self) {
+        let _ = self.router.shutdown().await;
+    }
+}
+
+/// A device holding exactly one note: what the command-line tool uses.
+#[derive(Debug, Clone)]
+pub struct Peer {
+    node: Node,
+    handle: Handle,
+}
+
+impl Peer {
+    /// Starts a device with a new key.
+    pub async fn spawn(note: Note, reach: Reach) -> Result<Self, PeerError> {
+        Self::spawn_as(note, reach, SecretKey::generate()).await
+    }
+
+    /// Starts a device with a stored key, so its id stays the same across
+    /// restarts.
+    pub async fn spawn_as(note: Note, reach: Reach, key: SecretKey) -> Result<Self, PeerError> {
+        let node = Node::spawn(reach, key).await?;
+        let handle = node.open(SINGLE, note);
+        Ok(Self { node, handle })
+    }
+
+    pub fn id(&self) -> EndpointId {
+        self.node.id()
+    }
+
+    pub fn addr(&self) -> EndpointAddr {
+        self.node.addr()
+    }
+
+    pub async fn online(&self) {
+        self.node.online().await;
+    }
+
+    pub async fn connect(&self, addr: impl Into<EndpointAddr>) -> Result<(), PeerError> {
+        self.node.connect(addr, SINGLE).await
+    }
+
+    pub fn text(&self) -> String {
+        self.handle.text()
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.handle.is_ready()
+    }
+
+    pub fn snapshot(&self) -> (String, Vec<ChangeHash>) {
+        self.handle.snapshot()
+    }
+
+    pub fn set_text_from(&self, base: &[ChangeHash], text: &str) -> Result<bool, PeerError> {
+        self.handle.set_text_from(base, text)
+    }
+
+    pub fn set_text(&self, text: &str) -> Result<bool, PeerError> {
+        self.handle.set_text(text)
+    }
+
+    pub fn save(&self) -> Vec<u8> {
+        self.handle.save()
+    }
+
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.handle.changes()
+    }
+
+    pub async fn shutdown(self) {
+        self.node.shutdown().await;
+    }
+}
+
+pub(crate) async fn write_frame(send: &mut SendStream, frame: &[u8]) -> Result<(), String> {
+    let length = u32::try_from(frame.len()).map_err(|_| "frame too large".to_owned())?;
+    send.write_all(&length.to_be_bytes())
+        .await
+        .map_err(|error| error.to_string())?;
+    send.write_all(frame)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) async fn read_frame(recv: &mut RecvStream, limit: usize) -> Result<Vec<u8>, String> {
+    let mut length = [0u8; 4];
+    recv.read_exact(&mut length)
+        .await
+        .map_err(|error| error.to_string())?;
+    let length = u32::from_be_bytes(length) as usize;
+    if length > limit {
+        return Err(format!("frame of {length} bytes is over the limit"));
+    }
+    let mut frame = vec![0u8; length];
+    recv.read_exact(&mut frame)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(frame)
+}
+
+/// Runs the sync protocol on one stream until it closes.
+///
+/// Each round sends every message Automerge has for the other side, then
+/// waits for either a message from them or a local change.
+async fn session(shared: Arc<Shared>, mut send: SendStream, mut recv: RecvStream) {
+    // Frames are read on their own task: a half-read frame must not be
+    // dropped when the loop below is woken by a local change instead.
+    let (frames, mut inbox) = mpsc::channel::<Vec<u8>>(16);
+    let reader = tokio::spawn(async move {
+        while let Ok(frame) = read_frame(&mut recv, MAX_FRAME).await {
+            if frames.send(frame).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut state = sync::State::new();
+    let mut changes = shared.version.subscribe();
+    'session: loop {
+        if *changes.borrow_and_update() == u64::MAX {
+            // The note was closed on this device.
+            break;
+        }
+        loop {
+            let message = shared.note().generate(&mut state);
+            let Some(message) = message else { break };
+            if write_frame(&mut send, &message).await.is_err() {
+                break 'session;
+            }
+        }
+        tokio::select! {
+            frame = inbox.recv() => {
+                let Some(frame) = frame else { break };
+                let changed = shared.note().receive(&mut state, &frame);
+                match changed {
+                    Ok(true) => shared.bump(),
+                    Ok(false) => {}
+                    Err(_) => break,
+                }
+            }
+            changed = changes.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    reader.abort();
+    let _ = send.finish();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    async fn settle(peers: &[&Peer], expected: &str) {
+        let wait = async {
+            loop {
+                if peers.iter().all(|peer| peer.text() == expected) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        if tokio::time::timeout(Duration::from_secs(10), wait)
+            .await
+            .is_err()
+        {
+            let texts: Vec<String> = peers.iter().map(|peer| peer.text()).collect();
+            panic!("peers did not converge on {expected:?}: {texts:?}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_devices_sync_one_file_in_both_directions() {
+        let source = "#+TITLE: Shared\n\n* TODO One\nbody\n";
+        let a = Peer::spawn(Note::create(source).unwrap(), Reach::Direct)
+            .await
+            .unwrap();
+        let b = Peer::spawn(Note::empty(), Reach::Direct).await.unwrap();
+        b.connect(a.addr()).await.unwrap();
+        settle(&[&a, &b], source).await;
+
+        // A live edit on each side reaches the other.
+        a.set_text("#+TITLE: Shared\n\n* DONE One\nbody\n").unwrap();
+        settle(&[&a, &b], "#+TITLE: Shared\n\n* DONE One\nbody\n").await;
+        b.set_text("#+TITLE: Shared\n\n* DONE One\nbody\n* Two\n")
+            .unwrap();
+        settle(&[&a, &b], "#+TITLE: Shared\n\n* DONE One\nbody\n* Two\n").await;
+
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn edits_made_while_apart_merge_on_reconnect() {
+        let a = Peer::spawn(
+            Note::create("* One\nfirst\n* Two\nsecond\n").unwrap(),
+            Reach::Direct,
+        )
+        .await
+        .unwrap();
+        let b = Peer::spawn(Note::empty(), Reach::Direct).await.unwrap();
+        b.connect(a.addr()).await.unwrap();
+        settle(&[&a, &b], "* One\nfirst\n* Two\nsecond\n").await;
+
+        // b goes away with the note, both sides edit, then b comes back as a
+        // new endpoint (a restart) and reconnects.
+        let saved = b.save();
+        b.shutdown().await;
+        a.set_text("* DONE One\nfirst\n* Two\nsecond\n").unwrap();
+        let mut offline = Note::load(&saved).unwrap();
+        offline
+            .set_text("* One\nfirst\n* Two\nsecond, offline\n")
+            .unwrap();
+        let b = Peer::spawn(offline, Reach::Direct).await.unwrap();
+        b.connect(a.addr()).await.unwrap();
+        settle(&[&a, &b], "* DONE One\nfirst\n* Two\nsecond, offline\n").await;
+
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn simultaneous_edits_to_stale_copies_both_survive() {
+        let start = "* One\nbody\n";
+        let a = Peer::spawn(Note::create(start).unwrap(), Reach::Direct)
+            .await
+            .unwrap();
+        let b = Peer::spawn(Note::empty(), Reach::Direct).await.unwrap();
+        b.connect(a.addr()).await.unwrap();
+        settle(&[&a, &b], start).await;
+        // Each side's editor holds a copy, then both save an edit of it.
+        let (_, a_base) = a.snapshot();
+        let (_, b_base) = b.snapshot();
+        b.set_text_from(&b_base, "* One\nbody\n* Two from b\n")
+            .unwrap();
+        settle(&[&a, &b], "* One\nbody\n* Two from b\n").await;
+        a.set_text_from(&a_base, "* DONE One\nbody\n").unwrap();
+        settle(&[&a, &b], "* DONE One\nbody\n* Two from b\n").await;
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn three_devices_converge_through_one_in_the_middle() {
+        let a = Peer::spawn(Note::create("* Start\n").unwrap(), Reach::Direct)
+            .await
+            .unwrap();
+        let b = Peer::spawn(Note::empty(), Reach::Direct).await.unwrap();
+        let c = Peer::spawn(Note::empty(), Reach::Direct).await.unwrap();
+        // b and c never connect to each other; a relays between them.
+        b.connect(a.addr()).await.unwrap();
+        c.connect(a.addr()).await.unwrap();
+        settle(&[&a, &b, &c], "* Start\n").await;
+        c.set_text("* Start\nfrom c\n").unwrap();
+        settle(&[&a, &b, &c], "* Start\nfrom c\n").await;
+        a.shutdown().await;
+        b.shutdown().await;
+        c.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_device_holds_several_notes_and_syncs_each_by_name() {
+        let a = Node::spawn(Reach::Direct, SecretKey::generate())
+            .await
+            .unwrap();
+        let b = Node::spawn(Reach::Direct, SecretKey::generate())
+            .await
+            .unwrap();
+        let a_one = a.open("one", Note::create("* One\n").unwrap());
+        let a_two = a.open("two", Note::create("* Two\n").unwrap());
+        let b_one = b.open("one", Note::empty());
+        let b_two = b.open("two", Note::empty());
+        b.connect(a.addr(), "one").await.unwrap();
+        b.connect(a.addr(), "two").await.unwrap();
+        let wait = async {
+            while b_one.text() != "* One\n" || b_two.text() != "* Two\n" {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), wait)
+            .await
+            .expect("both notes arrive");
+        assert_eq!(a_one.links(), vec![b.id()]);
+        assert_eq!(b_two.links(), vec![a.id()]);
+
+        // An editor edit on b reaches a, in the right note only.
+        let (_, base) = b_two.snapshot();
+        b_two.splice_from(&base, 5, 0, " edited").unwrap();
+        let wait = async {
+            while a_two.text() != "* Two edited\n" {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), wait)
+            .await
+            .expect("the edit arrives");
+        assert_eq!(a_one.text(), "* One\n");
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_note_the_other_device_does_not_hold_is_not_synced() {
+        let a = Node::spawn(Reach::Direct, SecretKey::generate())
+            .await
+            .unwrap();
+        let b = Node::spawn(Reach::Direct, SecretKey::generate())
+            .await
+            .unwrap();
+        a.open("private", Note::create("* Private\n").unwrap());
+        let guess = b.open("guess", Note::empty());
+        b.connect(a.addr(), "guess").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!guess.is_ready());
+        assert!(matches!(
+            b.connect(a.addr(), "never opened").await,
+            Err(PeerError::NoSuchNote(_))
+        ));
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+}

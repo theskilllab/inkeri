@@ -1,0 +1,21 @@
+[package]
+name = "inkeri-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Shared org-mode model, parser and editor bridge for Inkeri"
+
+[lib]
+name = "inkeri_core"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[features]
+serde = ["dep:serde", "dep:serde_json"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }

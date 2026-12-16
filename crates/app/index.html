@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-text-size="default">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- maximum-scale: an iPad otherwise zooms in whenever a small field gets the caret. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>Inkeri</title>
+  </head>
+  <body>
+    <div id="app" class="app">
+      <aside id="sidebar" class="sidebar" aria-label="Sidebar">
+        <div class="sidebar-toolbar">
+          <button id="page-back" class="icon-button" type="button" data-icon="back" aria-label="Previous page" title="Back · ⌘[" disabled></button>
+          <button id="page-forward" class="icon-button" type="button" data-icon="chev" aria-label="Next page" title="Forward · ⌘]" disabled></button>
+          <div class="section-toggles" role="group" aria-label="Show or hide sidebar sections">
+            <button id="toggle-pages" class="icon-button" type="button" data-icon="file" aria-pressed="true"></button>
+            <button id="toggle-agenda" class="icon-button" type="button" data-icon="agenda" aria-pressed="true"></button>
+            <button id="toggle-journal" class="icon-button" type="button" data-icon="book" aria-pressed="true"></button>
+          </div>
+          <button id="search-button" class="icon-button" type="button" data-icon="search" aria-label="Search" title="Search · ⌘K"></button>
+        </div>
+
+        <div id="sidebar-sections" class="sidebar-sections">
+          <section id="section-pages" class="side-section" data-section="pages">
+            <div class="section-header">
+              <h2>
+                <button id="collapse-pages" class="section-toggle" type="button" data-icon="chev" aria-expanded="true">Pages</button>
+              </h2>
+              <button id="new-page" class="icon-button" type="button" data-icon="plus" aria-label="New page" title="New page"></button>
+            </div>
+            <input id="page-import-file" class="hidden" type="file" accept=".org,.md,.txt,text/plain,text/markdown" aria-label="Choose a local note to import" />
+            <div class="section-body" id="pages-list"></div>
+          </section>
+
+          <section id="section-agenda" class="side-section" data-section="agenda">
+            <div class="section-header">
+              <h2>
+                <button id="collapse-agenda" class="section-toggle" type="button" data-icon="chev" aria-expanded="true">Agenda</button>
+              </h2>
+              <span id="agenda-count" class="section-count"></span>
+              <div class="section-actions">
+                <button id="agenda-full-view" class="section-action" type="button" aria-current="false">Full view</button>
+              </div>
+            </div>
+            <div class="section-body" id="agenda"></div>
+          </section>
+
+          <section id="section-journal" class="side-section" data-section="journal">
+            <div class="section-header">
+              <h2>
+                <button id="collapse-journal" class="section-toggle" type="button" data-icon="chev" aria-expanded="true">Journal</button>
+              </h2>
+              <div class="section-actions">
+                <button id="journal-mode" class="section-action" type="button">Month</button>
+                <button id="journal-today" class="section-action" type="button">Today</button>
+              </div>
+            </div>
+            <div class="section-body" id="journal"></div>
+          </section>
+        </div>
+
+        <footer class="sidebar-footer">
+          <button id="settings-button" class="footer-button" type="button" data-icon="sliders" title="Settings · ⌘," aria-pressed="false"><span>Settings</span></button>
+        </footer>
+      </aside>
+
+      <main class="centre">
+        <header class="centre-bar">
+          <button id="sidebar-toggle" class="icon-button" type="button" data-icon="sidebar" aria-label="Toggle sidebar" title="Toggle sidebar · ⌘\"></button>
+          <div id="breadcrumb" class="breadcrumb">Untitled</div>
+          <div id="status" class="save-state" role="status">Saved</div>
+          <div class="pane-switches">
+            <button id="toggle-live" class="live-button" type="button" aria-label="Live editing" title="Live editing" data-live="off">
+              <span class="live-dot" aria-hidden="true"></span>
+              <span class="live-label">Live</span>
+            </button>
+            <button id="toggle-source" class="icon-button" type="button" data-icon="code" aria-label="Source" aria-pressed="false" aria-controls="right-pane" title="Source"></button>
+            <button id="toggle-map" class="icon-button" type="button" data-icon="tree" aria-label="File map" aria-pressed="false" aria-controls="right-pane" title="File map"></button>
+            <button id="toggle-network" class="icon-button" type="button" data-icon="net" aria-label="Network" aria-pressed="false" aria-controls="right-pane" title="Network"></button>
+          </div>
+        </header>
+
+        <div class="centre-body">
+          <div id="page-view" class="page-view">
+            <div id="format-bar" class="format-bar" role="toolbar" aria-label="Formatting">
+              <button class="icon-button" type="button" data-format="bold" data-icon="bold" aria-label="Bold" title="Bold · ⌘B" aria-pressed="false"></button>
+              <button class="icon-button" type="button" data-format="italic" data-icon="italic" aria-label="Italic" title="Italic · ⌘I" aria-pressed="false"></button>
+              <button class="icon-button" type="button" data-format="strike" data-icon="strike" aria-label="Strikethrough" title="Strikethrough · ⌘⇧X" aria-pressed="false"></button>
+              <button class="icon-button" type="button" data-format="code" data-icon="code" aria-label="Inline code" title="Inline code · ⌘E" aria-pressed="false"></button>
+              <button class="icon-button" type="button" data-format="link" data-icon="link" aria-label="Link" title="Link"></button>
+              <span class="format-separator" aria-hidden="true"></span>
+              <button class="icon-button" type="button" data-format="status" data-icon="todo" aria-label="Change status" title="Change status · ⌘Enter"></button>
+              <button class="icon-button" type="button" data-format="schedule" data-icon="cal" aria-label="Schedule" title="Schedule · ⌘⇧S"></button>
+              <span class="format-separator" aria-hidden="true"></span>
+              <button class="icon-button" type="button" data-format="collapse" data-icon="collapse" aria-label="Collapse all" title="Collapse all"></button>
+              <button class="icon-button" type="button" data-format="expand" data-icon="expand" aria-label="Expand all" title="Expand all"></button>
+              <button class="icon-button" type="button" data-format="properties" data-icon="meta" aria-label="Show properties and keywords" title="Show properties and keywords" aria-pressed="false"></button>
+              <span class="format-separator" aria-hidden="true"></span>
+              <button class="icon-button" type="button" data-format="copy" data-icon="copy" aria-label="Copy as org" title="Copy as org"></button>
+              <button class="icon-button" type="button" data-format="download" data-icon="download" aria-label="Save as .org file" title="Save as .org file"></button>
+            </div>
+            <div id="editor-region" class="editor-region">
+              <div id="editor" class="editor"></div>
+              <button id="add-line" class="add-line" type="button">+ Add a line</button>
+            </div>
+          </div>
+
+          <div id="agenda-view" class="agenda-view hidden" role="region" aria-label="Agenda"></div>
+
+          <div id="settings-view" class="settings-view hidden"></div>
+        </div>
+      </main>
+
+      <aside id="right-pane" class="right-pane" aria-label="Source" aria-hidden="true" inert>
+        <header class="pane-header">
+          <h2 id="pane-title" tabindex="-1">Source</h2>
+          <div id="pane-tabs" class="pane-tabs" role="tablist" aria-label="Right pane panels">
+            <button id="tab-source" class="pane-tab" type="button" role="tab" data-icon="code" aria-controls="pane-content" aria-selected="true" tabindex="0"><span>Source</span></button>
+            <button id="tab-map" class="pane-tab" type="button" role="tab" data-icon="tree" aria-controls="pane-content" aria-selected="false" tabindex="-1"><span>File map</span></button>
+            <button id="tab-network" class="pane-tab" type="button" role="tab" data-icon="net" aria-controls="pane-content" aria-selected="false" tabindex="-1"><span>Network</span></button>
+          </div>
+          <button id="close-source" class="icon-button" type="button" data-icon="close" aria-label="Close panel" title="Close · Esc"></button>
+        </header>
+        <div id="pane-content" class="pane-content" role="tabpanel" aria-labelledby="tab-source">
+          <div id="source-panel" class="pane-panel" data-active="true">
+            <div id="source-diagnostics" class="source-diagnostics hidden"></div>
+            <textarea
+              id="canonical"
+              class="source-input"
+              spellcheck="false"
+              wrap="soft"
+              aria-label="Raw org source"
+              placeholder="This page is empty."
+            ></textarea>
+            <footer class="pane-footer">
+              <span id="source-meta" class="source-meta">0 lines · saved</span>
+              <button id="copy-source" class="ghost" type="button">Copy</button>
+            </footer>
+          </div>
+          <div id="map-panel" class="pane-panel" data-active="false" inert>
+            <div id="map-body" class="map-body"></div>
+          </div>
+          <div id="network-panel" class="pane-panel" data-active="false" inert>
+            <div id="network-body" class="network-body"></div>
+          </div>
+        </div>
+      </aside>
+
+      <div id="scrim" class="scrim hidden"></div>
+      <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

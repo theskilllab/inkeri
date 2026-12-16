@@ -1,0 +1,495 @@
+/* The continuous org editor. One block per source line. */
+
+.odoc {
+  --odoc-ink: var(--ink, #1d2733);
+  --odoc-muted: var(--muted, #6b7785);
+  --odoc-line: var(--line, #dfe4ea);
+  --odoc-accent: var(--accent, #0b6b6b);
+  --odoc-code-bg: var(--chip, #f3f5f7);
+  --odoc-done: var(--kw-done-fg, #3d7a4a);
+  --odoc-open: var(--kw-todo-fg, #a8410f);
+  color: var(--odoc-ink);
+  --odoc-mono: var(--mono, ui-monospace, "SF Mono", Menlo, monospace);
+  --odoc-step: 20px;
+  --odoc-gutter: 28px;
+  font: var(--fs-doc, 14px) / 1.65 var(--sans, ui-sans-serif, system-ui, sans-serif);
+  outline: none;
+  caret-color: var(--odoc-accent);
+  padding: 24px 24px 0 calc(24px + var(--odoc-gutter));
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.odoc:focus-visible {
+  outline: none;
+}
+
+.odoc .odoc-p {
+  padding-left: calc(var(--indent, 0) * 1ch);
+  min-height: 1.6em;
+}
+
+.odoc .odoc-blank {
+  min-height: 0.8em;
+  line-height: 0.8;
+}
+
+/* Lines under a level 2+ heading line up with it (display only). */
+.odoc > .odoc-under.odoc-under {
+  margin-left: calc((var(--depth, 1) - 1) * var(--odoc-step));
+}
+
+/* Headings */
+
+.odoc .odoc-h {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 0.7em;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+  margin-left: calc((var(--level, 1) - 1) * var(--odoc-step));
+}
+
+.odoc .odoc-h[data-level="1"] { --level: 1; font-size: 1.5714em; margin-top: 0.9em; }
+.odoc .odoc-h[data-level="2"] { --level: 2; font-size: 1.2857em; }
+.odoc .odoc-h[data-level="3"] { --level: 3; font-size: 1.2143em; }
+.odoc .odoc-h[data-level="4"] { --level: 4; font-size: 1em; }
+.odoc .odoc-h[data-level="5"] { --level: 5; font-size: 1em; color: var(--ink-2, #33404d); }
+.odoc .odoc-h[data-level="6"] { --level: 6; font-size: 1em; color: var(--ink-2, #4a5766); }
+
+.odoc .odoc-h-text {
+  flex: 1 1 auto;
+  min-width: 2ch;
+}
+
+/* A blank line above a heading already sets it apart. */
+.odoc .odoc-blank + .odoc-h.odoc-h {
+  margin-top: 0.2em;
+}
+
+/* Tags follow the title instead of sitting at the far edge. */
+.odoc .odoc-h:has(> .odoc-tags:not([hidden])) .odoc-h-text {
+  flex: 0 1 auto;
+}
+
+/* Folding */
+
+.odoc .odoc-hidden {
+  display: none !important;
+}
+
+.odoc .odoc-h {
+  position: relative;
+}
+
+.odoc .odoc-fold {
+  position: absolute;
+  left: calc(0px - var(--odoc-gutter));
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: var(--odoc-gutter);
+  height: 1.3em;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--odoc-muted);
+  cursor: pointer;
+}
+
+.odoc .odoc-fold:hover {
+  background: var(--hover, #e8ecef);
+  color: var(--odoc-ink);
+}
+
+.odoc .odoc-fold svg {
+  width: 16px;
+  height: 16px;
+  transform: rotate(90deg);
+  transition: transform 0.16s ease-out;
+}
+
+.odoc .odoc-h.is-folded .odoc-fold svg {
+  transform: none;
+}
+
+.odoc .odoc-ellipsis {
+  display: none;
+  flex: none;
+  border: 0;
+  border-radius: 4px;
+  padding: 0 6px;
+  background: var(--odoc-code-bg);
+  color: var(--odoc-muted);
+  font: 600 0.8rem/1.4 var(--sans, system-ui, sans-serif);
+  cursor: pointer;
+}
+
+.odoc .odoc-h.is-folded .odoc-ellipsis {
+  display: inline-block;
+}
+
+/* Keep the ellipsis next to the title rather than out by the tags. */
+.odoc .odoc-h.is-folded .odoc-h-text {
+  flex: 0 1 auto;
+}
+
+.odoc .odoc-trail {
+  display: inline-block;
+  width: 0;
+  overflow: hidden;
+  white-space: pre;
+  vertical-align: bottom;
+}
+
+.odoc .odoc-h[data-state="done"] .odoc-h-text {
+  color: var(--odoc-muted);
+}
+
+.odoc .odoc-cookie {
+  color: var(--odoc-accent);
+  font: 500 0.7857rem var(--odoc-mono);
+  letter-spacing: 0;
+}
+
+.odoc .odoc-kw {
+  flex: none;
+  border: 0;
+  align-self: center;
+  border-radius: 4px;
+  padding: 6px 7px;
+  font: 600 0.7143rem/1 var(--odoc-mono);
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  color: var(--kw-todo-fg, #a5221a);
+  background: var(--kw-todo-bg, #fbe5e3);
+}
+
+.odoc .odoc-kw[data-keyword="NEXT"] {
+  color: var(--kw-next-fg, #7a4d00);
+  background: var(--kw-next-bg, #fcefcf);
+}
+
+.odoc .odoc-kw[data-keyword="WAIT"] {
+  color: var(--kw-wait-fg, #52408f);
+  background: var(--kw-wait-bg, #ebe6fa);
+}
+
+.odoc .odoc-h[data-state="done"] .odoc-kw {
+  color: var(--kw-done-fg, #1f6334);
+  background: var(--kw-done-bg, #dff2e3);
+}
+
+.odoc .odoc-sched {
+  flex: none;
+  align-self: center;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--odoc-muted);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.odoc .odoc-sched svg {
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+}
+
+.odoc .odoc-h:hover .odoc-sched,
+.odoc .odoc-sched:focus-visible {
+  opacity: 1;
+}
+
+.odoc .odoc-planning {
+  cursor: pointer;
+}
+
+.odoc .odoc-flash {
+  animation: odoc-flash 1.2s ease-out;
+}
+
+@keyframes odoc-flash {
+  from { background: var(--accent-soft, #dff0ee); }
+  to { background: transparent; }
+}
+
+.odoc .odoc-prio {
+  flex: none;
+  font: 600 0.75rem/1.5 ui-monospace, monospace;
+  color: var(--odoc-open);
+}
+
+.odoc .odoc-tags {
+  flex: none;
+  display: inline-flex;
+  gap: 4px;
+}
+
+.odoc .odoc-tag {
+  font: 400 0.8571rem/1.6 var(--odoc-mono);
+  letter-spacing: 0;
+  color: var(--odoc-muted);
+}
+
+.odoc .odoc-tag::before,
+.odoc .odoc-tag::after {
+  content: ":";
+}
+
+.odoc [hidden] {
+  display: none !important;
+}
+
+/* Planning */
+
+.odoc .odoc-planning {
+  display: flex;
+  gap: 6px;
+  margin: 2px 0 4px;
+  user-select: none;
+}
+
+.odoc .odoc-planning.ProseMirror-selectednode {
+  outline: 2px solid var(--odoc-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.odoc .odoc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 4px;
+  padding: 5px 8px;
+  font: 500 0.8571rem/1 var(--sans, system-ui, sans-serif);
+  background: var(--odoc-code-bg);
+  color: var(--ink-2, #44505b);
+  white-space: nowrap;
+}
+
+.odoc .odoc-chip svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.75;
+}
+
+.odoc .odoc-chip.is-today {
+  background: var(--accent-soft, #dff0ee);
+  color: var(--odoc-accent);
+}
+
+.odoc .odoc-chip.is-late {
+  background: var(--late-bg, #fbe5e3);
+  color: var(--late, #a5221a);
+}
+
+.odoc .odoc-chip.is-done {
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+
+/* Lists */
+
+.odoc .odoc-li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-left: calc(6px + var(--indent, 0) * 1ch);
+}
+
+.odoc .odoc-li-marker {
+  flex: none;
+  min-width: 12px;
+  text-align: center;
+  color: var(--odoc-muted);
+  user-select: none;
+}
+
+.odoc .odoc-li-text {
+  flex: 1 1 auto;
+  min-width: 2ch;
+}
+
+.odoc .odoc-li.is-done .odoc-li-text {
+  color: var(--odoc-muted);
+  text-decoration: line-through;
+}
+
+.odoc .odoc-box {
+  flex: none;
+  align-self: flex-start;
+  width: 18px;
+  height: 18px;
+  margin-top: calc((1.65em - 18px) / 2);
+  padding: 0;
+  font-size: inherit;
+  border: 1.6px solid var(--odoc-muted);
+  border-radius: 4px;
+  background: var(--surface, #fff);
+  cursor: pointer;
+}
+
+.odoc .odoc-box[data-state="on"] {
+  border-color: var(--odoc-accent);
+  background: var(--odoc-accent)
+    url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" fill="none" stroke="white" stroke-width="2"/></svg>')
+    center / contain no-repeat;
+}
+
+.odoc .odoc-box[data-state="mixed"] {
+  background: linear-gradient(var(--odoc-muted), var(--odoc-muted)) center / 8px 2px
+    no-repeat;
+}
+
+/* Keyword lines (#+KEY: value) */
+
+/* Settings lines and drawers are in the way while reading. They show when
+   asked for, and while the caret is in one: typing `#+FOLDER:` must not make
+   the line vanish. */
+html[data-show-metadata="false"] .odoc .odoc-meta-line:not([data-key="TITLE"], .odoc-here),
+html[data-show-metadata="false"] .odoc .odoc-raw[data-role="drawer"]:not(.odoc-here) {
+  display: none;
+}
+
+.odoc .odoc-meta-line {
+  display: flex;
+  gap: 8px;
+  font: 0.8rem/1.7 var(--odoc-mono);
+  color: var(--odoc-muted);
+}
+
+.odoc .odoc-meta-key {
+  flex: none;
+  user-select: none;
+}
+
+.odoc .odoc-meta-text {
+  flex: 1 1 auto;
+  min-width: 2ch;
+}
+
+.odoc .odoc-meta-line[data-key="TITLE"] {
+  font: 600 var(--fs-title, 2rem)/1.15 var(--sans, system-ui, sans-serif);
+  letter-spacing: -0.015em;
+  color: var(--odoc-ink);
+  margin-bottom: 16px;
+}
+
+.odoc .odoc-meta-line[data-key="TITLE"] .odoc-meta-key {
+  display: none;
+}
+
+/* Blocks and raw source */
+
+.odoc .odoc-src {
+  margin: 0.7em 0;
+  border: 1px solid var(--odoc-line);
+  border-radius: 6px;
+  background: var(--surface, #fff);
+  overflow: hidden;
+}
+
+.odoc .odoc-src-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 2px 12px;
+  border-bottom: 1px solid var(--odoc-line);
+  background: var(--side, #f1f3f5);
+  font: 500 0.8571rem/1.5 var(--odoc-mono);
+  color: var(--odoc-muted);
+  user-select: none;
+}
+
+.odoc .odoc-copy {
+  border: 0;
+  border-radius: 4px;
+  padding: 7px 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.odoc .odoc-copy:hover {
+  color: var(--odoc-ink);
+}
+
+.odoc .odoc-src pre {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  white-space: pre;
+  font: 0.85rem/1.55 var(--odoc-mono);
+}
+
+.odoc .odoc-src[data-name="quote"] pre,
+.odoc .odoc-src[data-name="verse"] pre,
+.odoc .odoc-src[data-name="center"] pre {
+  white-space: pre-wrap;
+  font: italic 1rem/1.6 ui-serif, Georgia, serif;
+}
+
+.odoc .odoc-raw {
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre;
+  font: 0.8rem/1.6 var(--odoc-mono);
+  color: var(--odoc-muted);
+}
+
+.odoc .odoc-raw[data-role="table"] {
+  color: var(--odoc-ink);
+}
+
+.odoc .odoc-raw[data-role="drawer"] {
+  border-left: 2px solid var(--odoc-line);
+  padding-left: 8px;
+}
+
+/* Inline */
+
+.odoc .odoc-code,
+.odoc .odoc-verbatim {
+  border-radius: 3px;
+  padding: 0 4px;
+  background: var(--odoc-code-bg);
+  font: 0.88em var(--odoc-mono);
+}
+
+.odoc .odoc-link {
+  color: var(--odoc-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: text;
+}
+
+/* Fingers */
+
+@media (pointer: coarse) {
+  .odoc .odoc-kw { padding: 9px; }
+  .odoc .odoc-chip { padding: 9px 10px; }
+  .odoc .odoc-copy { padding: 14px 12px; }
+  .odoc .odoc-sched { opacity: 1; }
+
+  /* Bigger to hit than it looks. */
+  .odoc .odoc-box { position: relative; }
+  .odoc .odoc-box::after {
+    content: "";
+    position: absolute;
+    inset: -9px -12px;
+  }
+
+  .odoc .odoc-fold { height: 44px; top: calc(0.65em - 22px); }
+}

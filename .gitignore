@@ -1,0 +1,21 @@
+/target
+**/node_modules
+.DS_Store
+.env
+.env.*
+!.env.example
+dist
+build
+*.log
+coverage
+.vite
+.tauri
+Cargo.lock.bak
+.direnv/
+# Made for each Apple build, and the files that sign it.
+/crates/app/src-tauri/gen/apple
+*.provisionprofile
+*.mobileprovision
+*.p12
+*.p8
+*.cer

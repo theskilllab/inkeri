@@ -1,0 +1,72 @@
+#+TITLE: Dotfiles, literate
+#+AUTHOR: Sample
+#+PROPERTY: header-args :tangle yes :mkdirp yes
+#+STARTUP: overview
+#+TODO: TODO NEXT | DONE
+
+* Introduction                                                        :docs:
+This file is the single source for a small toolchain. Every block below is
+tangled into its own file with =org-babel-tangle=.
+
+  Indented continuation, with /emphasis/ and a [[https://orgmode.org][link]].
+
+* NEXT [#A] Shell                                                 :shell:zsh:
+SCHEDULED: <2026-12-01 Tue +1w>
+:PROPERTIES:
+:header-args: :tangle ~/.zshrc
+:CUSTOM_ID: shell
+:END:
+
+** Environment
+The path comes first, because everything else depends on it.
+
+#+NAME: path
+#+begin_src sh :noweb yes
+  export PATH="$HOME/.local/bin:$PATH"
+  # a comment that looks like org
+  * glob that looks like a heading
+  <<aliases>>
+#+end_src
+
+** Aliases
+#+NAME: aliases
+#+BEGIN_SRC sh :tangle no
+alias ll='ls -la'
+
+alias g=git
+#+END_SRC
+
+- [X] ls
+- [ ] git
+  - [-] subcommands
+    1. status
+    2. log
+- term :: a definition
+
+* TODO Emacs
+** Init
+#+begin_src emacs-lisp :tangle ~/.emacs.d/init.el
+  (setq inhibit-startup-message t)
+  (defun my/today ()
+    "Open today's journal."
+    (interactive)
+    (find-file (format-time-string "~/org/journal/%Y-%m-%d.org")))
+#+end_src
+
+#+RESULTS:
+: nil
+
+| key   | command  |
+|-------+----------|
+| C-c t | my/today |
+
+#+begin_quote
+Programs must be written for people to read.
+#+end_quote
+
+-----
+# local variables would go here
+* DONE Empty block
+CLOSED: [2026-11-20 Fri 09:15]
+#+begin_src python
+#+end_src

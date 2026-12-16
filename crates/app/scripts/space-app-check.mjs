@@ -1,0 +1,334 @@
+#!/usr/bin/env node
+// Browser check for pairing: two copies of the app, each with its own local
+// service, are paired and from then on hold the same pages and journal.
+//
+// Usage:
+//   cargo build -p inkeri-p2p && npm run build
+//   CHROMIUM=/path/to/chromium npm run test:space-app
+//
+// The services run with --lan: no relay, nothing leaves this machine. The
+// app is served without the desktop shell's CSP, because that policy (made
+// for the shell, where the service is inside the app) forbids the WebSocket
+// a browser copy uses.
+
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join, normalize, sep } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+
+import { chromium, webkit } from "playwright";
+
+const engine = process.env.ENGINE === "webkit" ? webkit : chromium;
+const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
+const BIN =
+  process.env.INKERI_P2P ??
+  fileURLToPath(new URL("../../../target/debug/inkeri-p2p", import.meta.url));
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".org": "text/plain; charset=utf-8",
+  ".svg": "image/svg+xml",
+};
+
+let failed = 0;
+function check(name, condition, detail = "") {
+  if (condition) {
+    console.log(`PASS ${name}`);
+  } else {
+    failed += 1;
+    console.log(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
+  }
+}
+
+const server = createServer(async (request, response) => {
+  const pathname = decodeURIComponent(new URL(request.url ?? "/", "http://x").pathname);
+  const file = normalize(join(DIST, pathname === "/" ? "index.html" : pathname.slice(1)));
+  if (!file.startsWith(DIST.endsWith(sep) ? DIST : DIST + sep)) {
+    response.writeHead(403).end();
+    return;
+  }
+  try {
+    const data = await readFile(file);
+    response.writeHead(200, { "content-type": MIME[extname(file)] ?? "application/octet-stream" });
+    response.end(data);
+  } catch {
+    response.writeHead(404).end();
+  }
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const hubs = [];
+async function startHub(port, data) {
+  data ??= await mkdtemp(join(tmpdir(), "inkeri-live-app-"));
+  const child = spawn(BIN, ["serve", "--lan", "--port", String(port), "--data", data], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  hubs.push(child);
+  const lines = createInterface({ input: child.stdout });
+  await new Promise((resolve, reject) => {
+    lines.on("line", (line) => line.startsWith("ready") && resolve());
+    child.on("exit", () => reject(new Error("the service stopped before it was ready")));
+  });
+  return { child, data, port };
+}
+
+const firstPort = 47_600 + Math.floor(Math.random() * 400);
+const browser = await engine.launch({
+  executablePath: (engine === chromium && process.env.CHROMIUM) || undefined,
+});
+const errors = [];
+
+/** One copy of the app, in its own browser profile, tied to one service. */
+async function openApp(port, label) {
+  const context = await browser.newContext({ viewport: { width: 1300, height: 900 } });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
+  const page = await context.newPage();
+  page.on("pageerror", (error) => errors.push(`${label}: ${error}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(`${label}: ${message.text()}`);
+  });
+  await page.goto(`${base}/index.html?live=${port}`);
+  await page.waitForSelector("#editor .odoc");
+  await page.click("#toggle-source");
+  return page;
+}
+
+const sourceOf = (page) => page.locator("#canonical").inputValue();
+const waitSource = (page, pattern, timeout = 10_000) =>
+  page.waitForFunction(
+    (text) => document.querySelector("#canonical").value.includes(text),
+    pattern,
+    { timeout },
+  );
+async function typeAtEnd(page, text) {
+  await page.locator(".odoc").click();
+  await page.waitForTimeout(80);
+  await page.keyboard.press("Control+End");
+  await page.waitForTimeout(80);
+  await page.keyboard.type(text);
+}
+
+
+const titles = async (page) =>
+  (await page.locator("#pages-list .page-title").allInnerTexts()).map((title) => title.trim()).sort();
+const openPanel = async (page) => {
+  if (await page.locator("#live-panel").isHidden()) await page.click("#toggle-live");
+};
+const closePanel = async (page) => {
+  if (await page.locator("#live-panel").isVisible()) await page.click("#toggle-live");
+};
+
+try {
+  const hubA = await startHub(firstPort);
+  const hubB = await startHub(firstPort + 1);
+  const a = await openApp(hubA.port, "a");
+  let b = await openApp(hubB.port, "b");
+
+  // Each device writes today's journal before the two are paired. The app
+  // opens on today's journal.
+  await typeAtEnd(a, "\n* Morning on A");
+  await waitSource(a, "* Morning on A");
+  await typeAtEnd(b, "\n* Evening on B");
+  await waitSource(b, "* Evening on B");
+  const saved = (page) =>
+    page.waitForFunction(() => document.querySelector("#status").dataset.state === "saved", null, { timeout: 5000 });
+  await saved(a);
+  await saved(b);
+
+  // Each also has an ordinary page from before.
+  for (const [page, title] of [[a, "Garden"], [b, "Shed"]]) {
+    await page.click("#new-page");
+    await page.waitForFunction(() => document.querySelector("#canonical").value.includes("#+TITLE: Untitled"));
+    await page.fill("#canonical", `#+TITLE: ${title}\n`);
+    await page.waitForFunction(
+      (wanted) => [...document.querySelectorAll("#pages-list .page-title")].some((node) => node.textContent.trim() === wanted),
+      title,
+    );
+    await page.locator(".journal-entry").first().click();
+  }
+  await waitSource(a, "* Morning on A");
+  await waitSource(b, "* Evening on B");
+
+  // A journal day cannot be shared by code.
+  await openPanel(a);
+  check("a journal day offers no share button", (await a.locator("#live-share").count()) === 0);
+  check("a journal day offers a copy instead", (await a.locator("#live-copy-day").count()) === 1);
+
+  // Pair: A shows a code, B enters it.
+  await a.click("#live-pair");
+  await a.waitForSelector("#live-pair-code");
+  const code = await a.locator("#live-pair-code").inputValue();
+  check("pairing gives a code", /^[0-9a-f]{64}@.+:[0-9a-f]+$/.test(code), code);
+  await closePanel(a);
+  await openPanel(b);
+  await b.fill("#live-pair-join-code", code);
+  await b.click("#live-pair-join");
+  await b.waitForSelector("#live-pair-code", { timeout: 20_000 });
+  check("the second device is paired", true);
+  await closePanel(b);
+
+  // The journal both wrote, open in both editors, becomes one day.
+  await waitSource(a, "* Evening on B", 15_000);
+  await waitSource(b, "* Morning on A", 15_000);
+  await a.waitForTimeout(600);
+  const day = await sourceOf(a);
+  check("the journal day holds both devices' text", day.includes("* Morning on A") && day.includes("* Evening on B"), JSON.stringify(day));
+  check("the journal day has one title", day.split("#+TITLE").length === 2, JSON.stringify(day));
+  check("both devices show the same day", day === (await sourceOf(b)), JSON.stringify(await sourceOf(b)));
+  await a.waitForSelector(".odoc-h:has-text('Evening on B')");
+  check("the other device's entry is a formatted heading", true);
+  check("the journal is marked as synced", (await a.locator("#toggle-live").getAttribute("data-live")) === "on");
+
+  // Typing in the journal travels live.
+  await typeAtEnd(a, "\n* Later on A");
+  await waitSource(b, "* Later on A");
+  check("typing in the journal reaches the other device", true);
+
+  // Each device's ordinary pages are now on both.
+  await a.waitForFunction(() => document.querySelectorAll("#pages-list .page-title").length >= 2, null, { timeout: 15_000 });
+  await b.waitForFunction(() => document.querySelectorAll("#pages-list .page-title").length >= 2, null, { timeout: 15_000 });
+  check("both devices list the same pages", JSON.stringify(await titles(a)) === JSON.stringify(await titles(b)), `${await titles(a)} / ${await titles(b)}`);
+
+  // A page made on A appears on B without sharing it.
+  await a.click("#new-page");
+  await a.waitForFunction(() => document.querySelector("#canonical").value.includes("#+TITLE: Untitled"));
+  await typeAtEnd(a, "* Made on A");
+  await waitSource(a, "* Made on A");
+  await b.waitForFunction(
+    () => [...document.querySelectorAll("#pages-list .page-title")].some((node) => node.textContent.trim() === "Untitled"),
+    null,
+    { timeout: 15_000 },
+  );
+  check("a new page appears on the other device", true);
+  await b.locator("#pages-list .page-row", { hasText: "Untitled" }).first().click();
+  await waitSource(b, "* Made on A", 15_000);
+  check("the new page has its text there", true);
+
+  // Both now have it open: edits are live in both directions.
+  await typeAtEnd(b, "\n- [ ] from B");
+  await waitSource(a, "- [ ] from B");
+  await typeAtEnd(a, "\n- [ ] from A");
+  await waitSource(b, "- [ ] from A");
+  await a.waitForTimeout(400);
+  check("the page is edited live from both", (await sourceOf(a)) === (await sourceOf(b)), JSON.stringify(await sourceOf(b)));
+
+  // An ordinary page can still be shared with someone else by code.
+  await openPanel(a);
+  await a.waitForSelector("#live-code");
+  check("an ordinary page still has a share code", (await a.locator("#live-code").inputValue()).length > 64);
+  check("a page that syncs with my devices has no stop button", (await a.locator("#live-stop").count()) === 0);
+  await closePanel(a);
+
+  // Renaming travels: the title is part of the text.
+  const untitledOnA = await sourceOf(a);
+  await a.locator("#canonical").fill(untitledOnA.replace("#+TITLE: Untitled", "#+TITLE: Shopping"));
+  await b.waitForFunction(
+    () => [...document.querySelectorAll("#pages-list .page-title")].some((node) => node.textContent.trim() === "Shopping"),
+    null,
+    { timeout: 15_000 },
+  );
+  check("a renamed page is renamed on the other device", true);
+
+  // Copy the journal day to a page: that page is ordinary and travels.
+  const today = await a.evaluate(() => {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  });
+  await b.click("#journal-today");
+  await waitSource(b, "* Morning on A");
+  await openPanel(b);
+  await b.click("#live-copy-day");
+  await waitSource(b, `#+TITLE: Journal ${today}`);
+  check("copying a day makes an ordinary page", (await sourceOf(b)).includes("* Morning on A"));
+  await a.waitForFunction(
+    (title) => [...document.querySelectorAll("#pages-list .page-title")].some((node) => node.textContent.trim() === title),
+    `Journal ${today}`,
+    { timeout: 15_000 },
+  );
+  check("the copy appears on the other device", true);
+
+  // Deleting a page removes it on the other device too, even while that
+  // device has it open.
+  await a.locator("#pages-list .page-row", { hasText: "Shopping" }).first().click();
+  await waitSource(a, "#+TITLE: Shopping");
+  const shopping = b.locator("#pages-list .page-row-wrap", { hasText: "Shopping" }).first();
+  await shopping.hover();
+  await shopping.locator(".page-menu").click();
+  await b.locator(".menu-item", { hasText: "Delete" }).click();
+  await b.locator(".dialog button", { hasText: "Delete" }).click();
+  const gone = (page) =>
+    page.waitForFunction(
+      () => ![...document.querySelectorAll("#pages-list .page-title")].some((node) => node.textContent.trim() === "Shopping"),
+      null,
+      { timeout: 15_000 },
+    );
+  await gone(b);
+  await gone(a);
+  check("a deleted page is gone from both devices", true);
+  await a.waitForFunction(() => !document.querySelector("#canonical").value.includes("#+TITLE: Shopping"), null, { timeout: 10_000 });
+  check("the device that had it open is moved off it", (await sourceOf(a)).includes("* Morning on A"), JSON.stringify(await sourceOf(a)));
+
+  // B reloads. A browser copy keeps nothing itself; its service gives the
+  // pages and the journal back.
+  const before = await titles(b);
+  await b.reload();
+  await b.waitForSelector("#editor .odoc");
+  await b.click("#toggle-source");
+  await b.waitForFunction(
+    (count) => document.querySelectorAll("#pages-list .page-title").length === count,
+    before.length,
+    { timeout: 15_000 },
+  );
+  check("after a reload the pages are back, none twice", JSON.stringify(await titles(b)) === JSON.stringify(before), `${await titles(b)} / ${before}`);
+  await waitSource(b, "* Morning on A", 15_000);
+  check("after a reload today's journal is back", (await sourceOf(b)).includes("* Later on A"));
+  check("A still lists the same pages", JSON.stringify(await titles(a)) === JSON.stringify(before), `${await titles(a)}`);
+
+  // An always-on peer: A is given its code, B learns of it from the list.
+  const keeper = spawn(BIN, ["peer", "--lan", "--data", await mkdtemp(join(tmpdir(), "inkeri-peer-"))], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  hubs.push(keeper);
+  const peerCode = await new Promise((resolve, reject) => {
+    createInterface({ input: keeper.stdout }).on("line", (line) => {
+      if (/^ {2}[0-9a-f]{64}@.+:[0-9a-f]+$/.test(line)) resolve(line.trim());
+    });
+    keeper.on("exit", () => reject(new Error("the peer stopped before it gave its code")));
+  });
+  await openPanel(a);
+  check("a paired device offers to add an always-on peer", (await a.locator("#live-peer-status").innerText()).includes("when they are on at the same time"));
+  await a.fill("#live-peer-add-code", peerCode);
+  await a.click("#live-peer-add");
+  const peerStatus = (page) =>
+    page.waitForFunction(
+      () => document.querySelector("#live-peer-status")?.textContent.startsWith("1 always-on peer; 1 connected"),
+      null,
+      { timeout: 15_000 },
+    );
+  await peerStatus(a);
+  check("the device that added the peer is connected to it", true);
+  await closePanel(a);
+  await openPanel(b);
+  await peerStatus(b);
+  check("the other device found the peer by itself", true);
+  await closePanel(b);
+
+  check("no page errors", errors.length === 0, errors.join(" | "));
+} catch (error) {
+  failed += 1;
+  console.log(`FAIL (exception) ${error?.stack ?? error}`);
+  if (errors.length) console.log(`page errors: ${errors.join(" | ")}`);
+} finally {
+  await browser.close();
+  server.close();
+  for (const child of hubs) child.kill("SIGINT");
+}
+console.log(failed === 0 ? "ALL PASS" : `${failed} FAILED`);
+process.exit(failed === 0 ? 0 : 1);

@@ -1,0 +1,9 @@
+<!-- iPad: full square; the system rounds the corners. The release workflow makes the sizes. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect x="0" y="0" width="1024" height="1024" fill="#0E5259"/>
+  <g transform="translate(95.9 128.5) scale(7.447)">
+    <rect x="40.5" y="46" width="19" height="48" rx="2" fill="#fff"/>
+    <circle cx="50" cy="27" r="14" fill="#fff"/>
+    <path d="M40 22C42 10 60 8 66 22C70 32 66 44 72 56C74 62 76 66 80 70" fill="none" stroke="#2ED3C6" stroke-width="9" stroke-linecap="round"/>
+  </g>
+</svg>

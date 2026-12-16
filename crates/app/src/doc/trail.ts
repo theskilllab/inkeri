@@ -1,0 +1,87 @@
+// Display-only decorations: body lines indented under their heading, progress
+// cookies (`[1/4]`) in headings set small, and the alignment spaces Emacs puts
+// between a heading and its tags hidden.
+//
+// `* Title        :tag:` keeps those spaces at the end of the title text so
+// the file is written back unchanged, but shown as they are they would wrap
+// the heading onto a second line. All but the first are collapsed visually;
+// they stay in the document.
+
+import { Plugin } from "@tiptap/pm/state";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+
+function build(doc: PMNode): DecorationSet {
+  const decorations: Decoration[] = [];
+  // Level of the heading the current line sits under (0 before the first).
+  let depth = 0;
+  doc.forEach((node, offset) => {
+    if (node.type.name !== "heading") {
+      // Body lines are indented to line up with their heading. This is
+      // display only, like org-indent-mode: the file gets no extra spaces.
+      if (depth > 1) {
+        decorations.push(
+          Decoration.node(offset, offset + node.nodeSize, {
+            class: "odoc-under",
+            style: `--depth:${Math.min(depth, 6)}`,
+          }),
+        );
+      }
+      return;
+    }
+    depth = node.attrs.level as number;
+    const text = node.textContent;
+    // Positions in the text are positions in the node: headings hold only text.
+    for (const match of text.matchAll(/\[(?:\d*\/\d*|\d*%)\]/g)) {
+      const start = offset + 1 + match.index;
+      decorations.push(
+        Decoration.inline(start, start + match[0].length, { class: "odoc-cookie" }),
+      );
+    }
+    if (node.attrs.tags.length === 0) return;
+    const kept = text.trimEnd().length;
+    if (text.length - kept < 2) return;
+    const end = offset + 1 + node.content.size;
+    decorations.push(
+      Decoration.inline(end - (text.length - kept) + 1, end, {
+        class: "odoc-trail",
+      }),
+    );
+  });
+  return DecorationSet.create(doc, decorations);
+}
+
+export function trailPlugin(): Plugin<DecorationSet> {
+  return new Plugin<DecorationSet>({
+    state: {
+      init: (_config, state) => build(state.doc),
+      apply: (tr, value) => (tr.docChanged ? build(tr.doc) : value),
+    },
+    props: {
+      decorations(state) {
+        return this.getState(state);
+      },
+    },
+  });
+}
+
+/** Settings lines (`#+KEY:`, except the title) and property drawers. */
+export function isMetadata(node: PMNode): boolean {
+  if (node.type.name === "keyword") return node.attrs.key !== "TITLE";
+  return node.type.name === "raw" && node.attrs.role === "drawer";
+}
+
+/** Marks the metadata line the caret is in, which is otherwise hidden. */
+export function herePlugin(): Plugin {
+  return new Plugin({
+    props: {
+      decorations(state) {
+        const { $head } = state.selection;
+        if ($head.depth < 1 || !isMetadata($head.node(1))) return null;
+        return DecorationSet.create(state.doc, [
+          Decoration.node($head.before(1), $head.after(1), { class: "odoc-here" }),
+        ]);
+      },
+    },
+  });
+}

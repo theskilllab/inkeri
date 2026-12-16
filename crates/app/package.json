@@ -1,0 +1,38 @@
+{
+  "name": "inkeri-app",
+  "private": true,
+  "license": "MIT",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build:wasm": "bash scripts/build-wasm.sh",
+    "dev": "npm run build:wasm && vite",
+    "build": "npm run build:wasm && tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "tauri": "tauri",
+    "test:browser": "node scripts/browser-editor-check.mjs",
+    "test:webkit": "ENGINE=webkit node scripts/doc-editor-check.mjs && ENGINE=webkit node scripts/doc-app-check.mjs && ENGINE=webkit node scripts/shell-app-check.mjs",
+    "test:doc": "node --test scripts/doc-sync.test.mjs",
+    "test:doc-browser": "node scripts/doc-editor-check.mjs",
+    "test:doc-app": "node scripts/doc-app-check.mjs",
+    "test:shell": "node scripts/shell-app-check.mjs",
+    "test:pages": "node --test scripts/pages-memory.test.mjs",
+    "test:import": "node --test scripts/import.test.mjs",
+    "test:live": "node --test scripts/live.test.mjs",
+    "test:live-app": "node scripts/live-app-check.mjs",
+    "test:space": "node --test scripts/space.test.mjs",
+    "test:space-app": "node scripts/space-app-check.mjs",
+    "test:desktop": "node scripts/desktop-app-check.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tiptap/core": "^3.35.2",
+    "@tiptap/starter-kit": "^3.35.2"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "playwright": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}

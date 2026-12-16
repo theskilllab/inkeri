@@ -1,0 +1,49 @@
+#+TITLE: Body model corpus
+#+STARTUP: showall
+
+* TODO [#A] Plan the *three-pane* workspace :work:inkeri:
+SCHEDULED: <2026-11-09 Mon>
+:PROPERTIES:
+:ID: 3f9a
+:END:
+Start with /the editor/, because it is the biggest risk. See
+[[https://example.com/spec][the spec]] and [[file:notes.org]].
+
+- [ ] spike the body model
+  - keep ~raw text~ when unsure
+- [X] write the plan
+1. first
+2. second
+
+* Notes
+Mixed emphasis: *bold*, /italic/, _underline_, +strike+, =verbatim=, ~code~.
+Nested: */bold italic/* and _+both+_ in one line.
+Not marks: 2*3*4, snake_case_name, a/b/c, and 5 + 6 + 7.
+
+#+begin_src rust
+fn main() {
+    // * not a heading, *not bold*
+    println!("hi");
+}
+#+end_src
+
+| Item  | Cost |
+|-------+------|
+| *tea* |   3  |
+| milk  |   4  |
+
+** Deeper heading
+:LOGBOOK:
+CLOCK: [2026-11-05 Thu 09:00]--[2026-11-05 Thu 09:30] =>  0:30
+:END:
+A paragraph after a drawer.
+: fixed width line
+# a comment line
+
+-----
+
+Last paragraph with a trailing space. 
+
+* DONE Archive :archive:
+CLOSED: [2026-11-05 Thu 18:00]
+Done and dusted.

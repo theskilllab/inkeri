@@ -1,0 +1,40 @@
+#+title: Inkeri sample note
+#+startup: overview
+
+Preamble paragraph kept byte-for-byte.
+
+* TODO Ship the walking skeleton :work:phase0:
+SCHEDULED: <2026-11-09 Mon> DEADLINE: <2026-11-13 Fri 17:00>
+:PROPERTIES:
+:ID: 6f1b2c
+:OWNER: someone
+:END:
+Capture notes on one device and edit them on the other.
+
+** NEXT Wire the sync queue :sync:
+SCHEDULED: <2026-11-10 Tue 09:30-11:00>
+- [ ] draft the queue
+- [ ] replay offline writes
+See [[https://example.com/spec][the sync spec]] and [[file:notes/agenda.org]].
+
+** DONE Choose the client shell :decision:
+CLOSED: [2026-11-03 Tue 14:05]
+Decision: Tauri 2 with one TypeScript UI.
+
+* NEXT Run the multi-device demo :demo:agenda:
+SCHEDULED: <2026-11-16 Mon 10:00 +1w -1d>
+:PROPERTIES:
+:REVIEW: weekly
+:END:
+| device | account | state |
+|--------|---------|-------|
+| Mac    | someone | ready |
+| iPad   | someone | ready |
+
+#+begin_src bash
+cargo test --workspace
+#+end_src
+
+* CANCELLED Old PWA fallback :fallback:
+CLOSED: [2026-11-02 Mon 08:00]
+Not needed unless the iOS toolchain blocks.

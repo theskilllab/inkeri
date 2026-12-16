@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>Inkeri · continuous editor playground</title>
+    <style>
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: grid;
+        grid-template-rows: auto 1fr;
+        font: 14px/1.4 ui-sans-serif, system-ui, sans-serif;
+        color: #1d2733;
+        background: #fff;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        border-bottom: 1px solid #dfe4ea;
+      }
+      header strong { margin-right: 8px; }
+      header button, header label.file {
+        border: 1px solid #c9d1da;
+        border-radius: 6px;
+        padding: 4px 10px;
+        background: #fff;
+        font: inherit;
+        cursor: pointer;
+      }
+      header label.file input { display: none; }
+      #stats { margin-left: auto; color: #6b7785; font-variant-numeric: tabular-nums; }
+      main {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        min-height: 0;
+      }
+      #editor { overflow: auto; min-height: 0; }
+      #source {
+        min-height: 0;
+        border: 0;
+        border-left: 1px solid #dfe4ea;
+        padding: 16px;
+        resize: none;
+        outline: none;
+        background: #fafbfc;
+        font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+        white-space: pre;
+        tab-size: 8;
+      }
+      @media (max-width: 800px) {
+        main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr 40%; }
+        #source { border-left: 0; border-top: 1px solid #dfe4ea; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>Continuous editor playground</strong>
+      <label class="file">Open .org file…<input id="file" type="file" accept=".org,.txt,text/plain" /></label>
+      <button type="button" id="block">Insert src block</button>
+      <button type="button" id="download">Download</button>
+      <span id="stats" role="status"></span>
+    </header>
+    <main>
+      <div id="editor"></div>
+      <textarea id="source" spellcheck="false" aria-label="Org source"></textarea>
+    </main>
+    <script type="module" src="/src/doc/playground.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/core-wasm", "crates/p2p", "crates/store"]
+# The Tauri desktop shell has its own workspace and platform system
+# dependencies. It is built with the Tauri CLI, not `cargo test --workspace`.
+exclude = ["crates/app/src-tauri"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+version = "0.1.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"

@@ -1,0 +1,366 @@
+// The continuous editor's text/document loop, run without a browser.
+//   npm run build:wasm && npm run test:doc
+// Loads the real WASM bridge and drives ProseMirror state directly: every
+// edit below goes through the sync plugin exactly as a keystroke would.
+
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+import { getSchema, Node } from "@tiptap/core";
+import { history, undo } from "@tiptap/pm/history";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
+
+import {
+  cycleKeyword,
+  insertBlock,
+  shift,
+  splitLine,
+  toggleCheckboxAt,
+  unwrapAtStart,
+} from "../src/doc/commands.ts";
+import {
+  cycleFolds,
+  foldKey,
+  foldPlugin,
+  toggleFoldAt,
+} from "../src/doc/fold.ts";
+import { docNodes } from "../src/doc/schema.ts";
+import {
+  parseNodes,
+  renderNodes,
+  setSource,
+  sourceOf,
+  syncPlugin,
+} from "../src/doc/sync.ts";
+
+const KEYWORDS = { open: ["TODO", "NEXT", "WAIT"], done: ["DONE", "CANCELLED"] };
+
+async function loadBridge() {
+  const bytes = await readFile(
+    new URL("../public/inkeri_core_wasm.wasm", import.meta.url),
+  );
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const wasm = instance.exports;
+  return {
+    request(payload) {
+      const input = new TextEncoder().encode(JSON.stringify(payload));
+      const pointer = wasm.inkeri_alloc(input.length);
+      try {
+        new Uint8Array(wasm.memory.buffer, pointer, input.length).set(input);
+        const output = wasm.inkeri_dispatch(pointer, input.length);
+        const view = new Uint8Array(
+          wasm.memory.buffer,
+          output,
+          wasm.inkeri_result_len(),
+        );
+        return JSON.parse(new TextDecoder().decode(view));
+      } finally {
+        wasm.inkeri_dealloc(pointer, input.length);
+      }
+    },
+  };
+}
+
+const bridge = await loadBridge();
+const schema = getSchema([
+  Node.create({ name: "doc", topNode: true, content: "block+" }),
+  Node.create({ name: "text", group: "inline" }),
+  ...docNodes(null),
+]);
+
+function open(source) {
+  const nodes = parseNodes(bridge, schema, source, KEYWORDS);
+  return EditorState.create({
+    doc: schema.node("doc", null, nodes),
+    plugins: [
+      syncPlugin(bridge, { source, keywords: KEYWORDS }),
+      foldPlugin(),
+      history(),
+    ],
+  });
+}
+
+function run(state, command) {
+  let next = state;
+  const handled = command(state, (tr) => {
+    next = state.applyTransaction(tr).state;
+  });
+  assert.ok(handled, "command did not apply");
+  return next;
+}
+
+function apply(state, tr) {
+  return state.applyTransaction(tr).state;
+}
+
+/** Puts the caret `offset` characters into top-level node `index`. */
+function caret(state, index, offset = 0) {
+  let position = 0;
+  for (let child = 0; child < index; child += 1) {
+    position += state.doc.child(child).nodeSize;
+  }
+  return apply(
+    state,
+    state.tr.setSelection(TextSelection.create(state.doc, position + 1 + offset)),
+  );
+}
+
+function type(state, text) {
+  let next = state;
+  for (const character of text) {
+    next = apply(next, next.tr.insertText(character));
+  }
+  return next;
+}
+
+function where(state) {
+  const { $head } = state.selection;
+  return [$head.index(0), $head.parentOffset];
+}
+
+const literate = await readFile(
+  new URL("../../core/tests/fixtures/literate.org", import.meta.url),
+  "utf8",
+);
+
+test("opening a file changes nothing", () => {
+  const state = open(literate);
+  assert.equal(sourceOf(state), literate);
+  assert.equal(
+    renderNodes(bridge, state.doc.content.content, KEYWORDS),
+    literate.replace(/\n$/, ""),
+  );
+});
+
+test("typing in one line changes only those characters", () => {
+  let state = open(literate);
+  let index = 0;
+  while (state.doc.child(index).textContent !== "Environment") index += 1;
+  assert.equal(state.doc.child(index).type.name, "heading");
+  state = type(caret(state, index, "Environment".length), " vars");
+  assert.equal(
+    sourceOf(state),
+    literate.replace("** Environment\n", "** Environment vars\n"),
+  );
+});
+
+test("typing a star and a space makes a heading", () => {
+  let state = open("intro\nplain\n");
+  state = type(caret(state, 1, 0), "* ");
+  assert.equal(sourceOf(state), "intro\n* plain\n");
+  assert.equal(state.doc.child(1).type.name, "heading");
+  assert.deepEqual(where(state), [1, 0]);
+  // And typing on lands in the title.
+  state = type(state, "Now ");
+  assert.equal(sourceOf(state), "intro\n* Now plain\n");
+});
+
+test("a deeper heading can be typed one star at a time", () => {
+  let state = open("\n");
+  state = type(caret(state, 0, 0), "**");
+  assert.equal(state.doc.child(0).type.name, "paragraph");
+  state = type(state, "* Third level");
+  assert.equal(state.doc.child(0).type.name, "heading");
+  assert.equal(state.doc.child(0).attrs.level, 3);
+  assert.equal(sourceOf(state), "*** Third level\n");
+});
+
+test("typing a keyword and tags on a heading is recognised", () => {
+  let state = open("* \n");
+  state = type(caret(state, 0, 0), "TODO Ship it :work:");
+  const heading = state.doc.child(0);
+  assert.equal(heading.attrs.keyword, "TODO");
+  assert.deepEqual(heading.attrs.tags, ["work"]);
+  assert.equal(heading.textContent, "Ship it");
+  assert.equal(sourceOf(state), "* TODO Ship it :work:\n");
+});
+
+test("typing emphasis markers makes marks and keeps the caret", () => {
+  let state = open("\n");
+  state = type(caret(state, 0, 0), "say *hello*");
+  const paragraph = state.doc.child(0);
+  assert.equal(paragraph.textContent, "say hello");
+  assert.ok(paragraph.lastChild.marks.some((mark) => mark.type.name === "bold"));
+  assert.deepEqual(where(state), [0, 9]);
+  state = type(state, " there");
+  assert.equal(sourceOf(state), "say *hello* there\n");
+});
+
+test("typing a list marker and a checkbox makes an item", () => {
+  let state = open("\n");
+  state = type(caret(state, 0, 0), "- [ ] milk");
+  const item = state.doc.child(0);
+  assert.equal(item.type.name, "item");
+  assert.equal(item.attrs.checkbox, " ");
+  assert.equal(item.textContent, "milk");
+  state = run(state, toggleCheckboxAt(0));
+  assert.equal(sourceOf(state), "- [X] milk\n");
+});
+
+test("Enter continues a list and leaves it on an empty item", () => {
+  let state = caret(open("1. one\n"), 0, 3);
+  state = run(state, splitLine);
+  assert.equal(sourceOf(state), "1. one\n2. \n");
+  state = type(state, "two");
+  assert.equal(sourceOf(state), "1. one\n2. two\n");
+  state = run(run(state, splitLine), splitLine);
+  assert.equal(sourceOf(state), "1. one\n2. two\n\n");
+  assert.equal(state.doc.lastChild.type.name, "paragraph");
+});
+
+test("Enter in a heading starts body text", () => {
+  let state = caret(open("* Title here\n"), 0, 5);
+  state = run(state, splitLine);
+  assert.equal(sourceOf(state), "* Title\n here\n");
+  assert.equal(state.doc.child(1).type.name, "paragraph");
+});
+
+test("Enter in a heading keeps its planning line and drawer attached", () => {
+  const source =
+    "* TODO Task\nSCHEDULED: <2026-12-01 Tue>\n:PROPERTIES:\n:ID: 1\n:END:\nbody\n";
+  let state = caret(open(source), 0, 4);
+  state = type(run(state, splitLine), "note");
+  assert.equal(
+    sourceOf(state),
+    "* TODO Task\nSCHEDULED: <2026-12-01 Tue>\n:PROPERTIES:\n:ID: 1\n:END:\nnote\nbody\n",
+  );
+  assert.equal(state.doc.child(1).type.name, "planning");
+  // Mid-title: the rest of the title moves down, below the planning line.
+  state = caret(open("* One two\nDEADLINE: <2026-12-01 Tue>\n"), 0, 3);
+  state = run(state, splitLine);
+  assert.equal(sourceOf(state), "* One\nDEADLINE: <2026-12-01 Tue>\n two\n");
+  assert.deepEqual(where(state), [2, 0]);
+});
+
+test("Backspace at the start of a heading makes it plain text", () => {
+  let state = caret(open("** TODO Title :tag:\n"), 0, 0);
+  state = run(state, unwrapAtStart);
+  assert.equal(sourceOf(state), "Title\n");
+});
+
+test("status and level commands rewrite only the prefix", () => {
+  let state = caret(open("* Ship it      :work:\nbody\n"), 0, 2);
+  state = run(state, cycleKeyword(KEYWORDS));
+  assert.equal(sourceOf(state), "* TODO Ship it      :work:\nbody\n");
+  state = run(state, shift(1));
+  assert.equal(sourceOf(state), "** TODO Ship it      :work:\nbody\n");
+  assert.deepEqual(where(state), [0, 2]);
+});
+
+test("a new source block is written with its markers", () => {
+  let state = caret(open("text\n"), 0, 4);
+  state = run(state, insertBlock("sh"));
+  state = type(state, "echo hi");
+  assert.equal(sourceOf(state), "text\n#+begin_src sh\necho hi\n#+end_src\n");
+});
+
+test("typing the end marker closes a block", () => {
+  let state = open("#+begin_src sh\necho hi\n\n");
+  assert.equal(state.doc.childCount, 3);
+  state = type(caret(state, 2, 0), "#+end_src");
+  assert.equal(state.doc.childCount, 1);
+  assert.equal(state.doc.child(0).type.name, "region");
+  assert.equal(state.doc.child(0).textContent, "echo hi");
+});
+
+test("undo returns the exact bytes", () => {
+  const source = "*  TODO   Odd   spacing      :a:b:\n/*nested*/ text\n";
+  let state = open(source);
+  state = type(caret(state, 0, 3), "X");
+  state = type(caret(state, 1, 6), "Y");
+  assert.notEqual(sourceOf(state), source);
+  state = run(run(state, undo), undo);
+  assert.equal(sourceOf(state), source);
+});
+
+test("an outside change replaces only the changed nodes", () => {
+  let state = open("a\n* h\nb\nc\n");
+  const kept = state.doc.child(0);
+  const last = state.doc.child(3);
+  state = apply(state, setSource(state, bridge, "a\n* h\nB!\nnew\nc\n", KEYWORDS));
+  assert.equal(sourceOf(state), "a\n* h\nB!\nnew\nc\n");
+  assert.equal(state.doc.childCount, 5);
+  assert.equal(state.doc.child(0), kept);
+  assert.equal(state.doc.child(4), last);
+});
+
+/** Text of the top-level nodes that are not hidden by a fold. */
+function visible(state) {
+  const hidden = new Set(
+    foldKey
+      .getState(state)
+      .decorations.find()
+      .filter((decoration) => decoration.type.attrs.class === "odoc-hidden")
+      .map((decoration) => decoration.from),
+  );
+  const lines = [];
+  state.doc.forEach((node, offset) => {
+    if (!hidden.has(offset)) lines.push(node.textContent);
+  });
+  return lines;
+}
+
+const OUTLINE = "intro\n* One\na\n** Sub\nb\n* Two\nc\n";
+
+function positionOf(state, title) {
+  let found = -1;
+  state.doc.forEach((node, offset) => {
+    if (node.textContent === title) found = offset;
+  });
+  return found;
+}
+
+test("folding hides a subtree and leaves the text alone", () => {
+  let state = open(OUTLINE);
+  state = run(state, toggleFoldAt(positionOf(state, "One")));
+  assert.deepEqual(visible(state), ["intro", "One", "Two", "c"]);
+  assert.equal(sourceOf(state), OUTLINE);
+  state = run(state, toggleFoldAt(positionOf(state, "One")));
+  assert.equal(visible(state).length, 7);
+});
+
+test("a fold follows edits above it and to its own heading", () => {
+  let state = open(OUTLINE);
+  state = run(state, toggleFoldAt(positionOf(state, "One")));
+  state = type(caret(state, 0, 5), "duction");
+  state = run(caret(state, 0, 12), (s, d) => (d(s.tr.split(s.selection.from)), true));
+  assert.deepEqual(visible(state), ["introduction", "", "One", "Two", "c"]);
+  state = type(caret(state, 2, 3), "!");
+  assert.deepEqual(visible(state), ["introduction", "", "One!", "Two", "c"]);
+});
+
+test("moving the caret into folded text unfolds it", () => {
+  let state = open(OUTLINE);
+  state = run(state, toggleFoldAt(positionOf(state, "One")));
+  state = caret(state, 4, 0);
+  assert.equal(visible(state).length, 7);
+});
+
+test("folding over the caret parks it on the heading", () => {
+  let state = caret(open(OUTLINE), 4, 1);
+  state = run(state, toggleFoldAt(positionOf(state, "One")));
+  assert.deepEqual(where(state), [1, 3]);
+  assert.deepEqual(visible(state), ["intro", "One", "Two", "c"]);
+});
+
+test("folding everything shows the top-level outline", () => {
+  let state = caret(open(OUTLINE), 4, 0);
+  state = run(state, cycleFolds);
+  assert.deepEqual(visible(state), ["intro", "One", "Two"]);
+  assert.deepEqual(where(state), [1, 3]);
+  state = run(state, cycleFolds);
+  assert.equal(visible(state).length, 7);
+});
+
+test("typing stays fast in a long file", () => {
+  const long = Array.from({ length: 400 }, () => literate).join("");
+  let state = open(long);
+  const lines = long.split("\n").length;
+  state = caret(state, Math.floor(state.doc.childCount / 2), 0);
+  const started = performance.now();
+  state = type(state, "twenty characters ok");
+  const each = (performance.now() - started) / 20;
+  console.log(`${lines} lines: ${each.toFixed(1)} ms per keystroke`);
+  assert.ok(each < 50, `${each} ms per keystroke`);
+});

@@ -1,0 +1,31 @@
+#+TITLE: Pottery studio
+
+* Opening a pottery studio
+
+This is a rough list from a first planning call
+
+** Finding a place
+
+* Sign the studio lease SCHEDULED: <2026-11-05 Thu>
+
+** Equipment
+
+* second-hand kiln
+* limit: 12kw.
+* 40/month for power.
+
+** Classes
+
+* 10% off for returning students
+* beginner group 8.
+
+** Glazes
+
+* Glazes - 4.5 kg per batch. 20 to start.
+* 130 eur.
+  * 2 things to bring: safety sheet and copy of ~~invoice~~.
+  * 2 weeks to get them delivered.
+* Run this
+  #+begin_src bash
+  ls -al
+  #+end_src

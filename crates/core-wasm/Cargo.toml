@@ -1,0 +1,21 @@
+[package]
+name = "inkeri-core-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WebAssembly bridge for the Inkeri editor"
+
+[lib]
+name = "inkeri_core_wasm"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+inkeri-core = { path = "../core", features = ["serde"] }
+
+# The workspace forbids unsafe code. This crate is the one deliberate FFI
+# boundary into the WebAssembly linear memory; the unsafe surface is limited to
+# the three exported functions below.
+[lints.rust]
+unsafe_code = "allow"

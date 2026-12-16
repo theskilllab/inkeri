@@ -1,0 +1,9 @@
+# Only what the image build copies is sent to Docker.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/core
+!crates/core-wasm
+!crates/store
+!crates/p2p
+**/target

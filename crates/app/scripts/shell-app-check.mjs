@@ -1,0 +1,248 @@
+// The shell around the editor in the built app: the folder tree, page menu,
+// search, formatting toolbar, "/" menu, links and the Network panel.
+//   npm run build && npm run test:shell
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { chromium, webkit } from "playwright";
+
+// ENGINE=webkit runs the same checks in WebKit, which is what Tauri renders
+// in on macOS and iOS.
+const engine = process.env.ENGINE === "webkit" ? webkit : chromium;
+
+const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".org": "text/plain; charset=utf-8",
+  ".svg": "image/svg+xml",
+};
+
+// The app is served under the CSP the Tauri shell applies, so a violation
+// shows up as a console error and fails the run.
+const CSP = JSON.parse(
+  await readFile(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"),
+).app?.security?.csp;
+
+let failed = 0;
+function check(name, condition, detail = "") {
+  if (condition) {
+    console.log(`PASS ${name}`);
+  } else {
+    failed += 1;
+    console.log(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
+  }
+}
+
+const server = createServer(async (request, response) => {
+  const pathname = decodeURIComponent(new URL(request.url ?? "/", "http://x").pathname);
+  const file = normalize(join(DIST, pathname === "/" ? "index.html" : pathname.slice(1)));
+  if (!file.startsWith(DIST.endsWith(sep) ? DIST : DIST + sep)) {
+    response.writeHead(403).end();
+    return;
+  }
+  try {
+    const data = await readFile(file);
+    const headers = { "content-type": MIME[extname(file)] ?? "application/octet-stream" };
+    if (extname(file) === ".html" && typeof CSP === "string") {
+      headers["content-security-policy"] = CSP;
+    }
+    response.writeHead(200, headers);
+    response.end(data);
+  } catch {
+    response.writeHead(404).end();
+  }
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await engine.launch({
+  executablePath: (engine === chromium && process.env.CHROMIUM) || undefined,
+});
+const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+const page = await context.newPage();
+const errors = [];
+page.on("pageerror", (error) => errors.push(String(error)));
+page.on("console", (message) => {
+  if (message.type() === "error") errors.push(message.text());
+});
+
+const saved = () => page.waitForFunction(() => document.querySelector("#status").dataset.state === "saved", null, { timeout: 5000 });
+const sourceText = () => page.locator("#canonical").inputValue();
+async function focusEnd() {
+  await page.locator(".odoc").click();
+  await page.waitForTimeout(80);
+  await page.keyboard.press("Control+End");
+  await page.waitForTimeout(80);
+}
+
+try {
+  await page.goto(`${base}/index.html`);
+  await page.waitForSelector("#editor .odoc");
+  check("the app mounts the editor", (await page.locator("#editor .odoc").count()) === 1);
+
+  const importPage = async (name, text) => {
+    await page.setInputFiles("#page-import-file", { name, mimeType: "text/plain", buffer: Buffer.from(text) });
+    await page.waitForFunction((title) => document.querySelector("#breadcrumb b").textContent === title, /TITLE: (.*)/.exec(text)[1]);
+  };
+  const crumb = () => page.locator("#breadcrumb").innerText();
+  const opened = (title) => page.waitForFunction((wanted) => document.querySelector("#breadcrumb b").textContent === wanted, title, { timeout: 5000 });
+  const menu = async (title, action) => {
+    const row = page.locator("#pages-list .page-row-wrap", { hasText: title });
+    await row.hover();
+    await row.locator(".page-menu").click();
+    await page.locator(".menu-item", { hasText: action }).click();
+  };
+
+  await importPage("a.org", "#+TITLE: Seeds\n#+FOLDER: Garden/Spring\n\n* Beans\n:PROPERTIES:\n:COLOR: green\n:END:\nSow in April.\n* Peas\nSow in March.\n");
+  await importPage("b.org", "#+FOLDER: Garden\n#+TITLE: Beds\n\nSee [[Seeds]] and [[Tools]].\n\n* TODO Dig over\n");
+
+  // Folders
+  check("folders nest in the sidebar", (await page.locator("#pages-list .folder-name").allInnerTexts()).join() === "Garden,Spring");
+  check("a folder counts the pages below it", (await page.locator("#pages-list .folder-count").first().innerText()) === "2");
+  check("the header shows the folder", (await crumb()) === "Garden / Beds", await crumb());
+  await page.locator(".folder-row", { hasText: "Spring" }).click();
+  check("a click folds a folder", (await page.locator("#pages-list .page-title", { hasText: "Seeds" }).count()) === 0);
+  await page.locator(".folder-row", { hasText: "Spring" }).click();
+  await page.click("#new-page");
+  await opened("Untitled");
+  await page.click("#toggle-source");
+  check("a new page goes into the selected folder", (await sourceText()).startsWith("#+TITLE: Untitled\n#+FOLDER: Garden/Spring\n"), await sourceText());
+  await page.click("#toggle-source");
+
+  // Page menu
+  await menu("Untitled", "Rename");
+  await page.keyboard.type("Tools");
+  await page.keyboard.press("Enter");
+  await opened("Tools");
+  check("a page can be renamed", true);
+  await menu("Tools", "Move to folder");
+  await page.keyboard.type("Shed");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#breadcrumb").innerText === "Shed / Tools");
+  check("a page can be moved to a new folder", true);
+
+  // Settings lines stay out of sight until asked for
+  await page.locator("#pages-list .page-row", { hasText: "Seeds" }).click();
+  await opened("Seeds");
+  const visible = (selector) => page.locator(selector).first().isVisible();
+  check("settings lines and drawers are hidden", !(await visible('.odoc-meta-line[data-key="FOLDER"]')) && !(await visible('.odoc-raw[data-role="drawer"]')));
+  await page.click('[data-format="properties"]');
+  check("and shown on request", (await visible('.odoc-meta-line[data-key="FOLDER"]')) && (await visible('.odoc-raw[data-role="drawer"]')));
+  await page.click('[data-format="properties"]');
+
+  // Toolbar
+  await page.click('[data-format="collapse"]');
+  check("collapse all folds every heading", (await page.locator(".odoc-h.is-folded").count()) === 2);
+  await page.click('[data-format="expand"]');
+  check("expand all unfolds them", (await page.locator(".odoc-h.is-folded").count()) === 0);
+  await page.click("#add-line");
+  await page.click('[data-format="bold"]');
+  check("the toolbar shows the style at the caret", (await page.getAttribute('[data-format="bold"]', "aria-pressed")) === "true");
+  await page.keyboard.type("Water");
+  await page.click('[data-format="bold"]');
+  await page.keyboard.type(" daily. #+");
+  await saved();
+
+  // "/" menu
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/task");
+  await page.waitForSelector(".slash-menu:not([hidden])");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Buy string");
+  await page.click("#add-line");
+  await page.keyboard.type("/quote");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("As you sow");
+  await page.click("#add-line");
+  await page.keyboard.type("/nothing like it");
+  check("the menu leaves when nothing matches", !(await visible(".slash-menu")));
+  await saved();
+  await page.click("#toggle-source");
+  await page.waitForTimeout(300);
+  const text = await sourceText();
+  check("bold is written as org", text.includes("*Water* daily. #+\n"), text);
+  check("the menu writes a task", text.includes("\n* TODO Buy string\n"), text);
+  check("the menu writes a quote", /#\+begin_quote\nAs you sow\n#\+end_quote/i.test(text), text);
+  await page.click("#toggle-source");
+
+  // Typing a settings line must not make it vanish
+  await page.click("#add-line");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("#+CATEGORY: garden");
+  check("a settings line shows while it is typed", await visible(".odoc-here"));
+  await saved();
+
+  // Links
+  await page.locator("#pages-list .page-row", { hasText: "Beds" }).click();
+  await opened("Beds");
+  await page.locator(".odoc-link", { hasText: "Seeds" }).click();
+  check("a plain click on a link stays on the page", (await crumb()) === "Garden / Beds");
+  await page.locator(".odoc-link", { hasText: "Seeds" }).click({ modifiers: ["ControlOrMeta"] });
+  await opened("Seeds");
+  check("Ctrl/⌘-click follows it", true);
+  await page.click("#toggle-network");
+  await page.waitForSelector(".network-row");
+  check("Network lists what links here", (await page.locator(".network-row").first().innerText()).startsWith("Beds"));
+  check("Network draws the pages", (await page.locator(".graph-node").count()) === 1);
+  await page.locator(".graph-node").click();
+  await opened("Beds");
+  await page.waitForFunction(() => [...document.querySelectorAll(".network-title")].filter((node) => ["Seeds", "Tools"].includes(node.textContent)).length === 2);
+  check("Network follows the open page", true);
+  await page.click("#toggle-network");
+  await page.click("#add-line");
+  await page.click('[data-format="link"]');
+  await page.locator('.prompt-dialog input[name="target"]').fill("Compost");
+  await page.locator('.prompt-dialog input[name="label"]').fill("the heap");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector('.odoc-link[data-target="Compost"]');
+  await saved();
+  await page.locator('.odoc-link[data-target="Compost"]').click({ modifiers: ["ControlOrMeta"] });
+  await page.locator(".toast-action", { hasText: "Create it" }).click();
+  await opened("Compost");
+  check("a link to a missing page offers to make it", true);
+
+  // Search
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("peas");
+  await page.locator(".palette-row", { hasText: "Peas" }).waitFor();
+  await page.keyboard.press("Enter");
+  await opened("Seeds");
+  await page.waitForFunction(() => window.getSelection().anchorNode?.parentElement?.closest(".odoc-h")?.textContent.includes("Peas"));
+  check("search opens a heading", true);
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("agen");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#agenda-view:not(.hidden)");
+  check("search runs commands", (await crumb()) === "Agenda");
+  await page.locator("#agenda .agenda-title", { hasText: "Dig over" }).click();
+  await opened("Beds");
+  check("the sidebar agenda opens its page", true);
+
+  // Leaving the app stores what was just typed, before the autosave timer.
+  await page.click("#add-line");
+  await page.keyboard.type("last words");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.waitForTimeout(60);
+  check("going to the background saves at once", await page.evaluate(() => window.localStorage.getItem("inkeri:note").includes("last words")));
+
+  if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT });
+
+  check("no page errors", errors.length === 0, errors.join(" | "));
+} catch (error) {
+  failed += 1;
+  console.log(`FAIL crashed: ${error}`);
+  console.log(errors.join("\n"));
+  if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT }).catch(() => {});
+} finally {
+  await browser.close();
+  server.close();
+}
+process.exit(failed === 0 ? 0 : 1);

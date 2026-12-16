@@ -1,0 +1,31 @@
+[package]
+name = "inkeri-p2p"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Peer-to-peer sync, live editing and the always-on peer, with iroh and Automerge"
+
+[lib]
+name = "inkeri_p2p"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+automerge = "0.12"
+iroh = "1.5"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "fs", "signal", "net"] }
+thiserror = "2"
+similar = "3"
+serde_json = "1"
+futures-util = "0.3"
+tokio-tungstenite = "0.30"
+serde = { version = "1", features = ["derive"] }
+blake3 = "1"
+chacha20poly1305 = "0.11"
+
+[[bin]]
+name = "inkeri-p2p"
+path = "src/main.rs"

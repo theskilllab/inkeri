@@ -1,0 +1,171 @@
+#!/usr/bin/env node
+// Browser check for the editor inside the app shell: typing, autosave,
+// scheduling, status, the file map and the source panel.
+//
+// Usage:
+//   npm run build
+//   CHROMIUM=/path/to/chromium npm run test:doc-app
+
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { chromium, webkit } from "playwright";
+
+// ENGINE=webkit runs the same checks in WebKit, which is what Tauri renders
+// in on macOS and iOS.
+const engine = process.env.ENGINE === "webkit" ? webkit : chromium;
+
+const DIST = fileURLToPath(new URL("../dist/", import.meta.url));
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".org": "text/plain; charset=utf-8",
+  ".svg": "image/svg+xml",
+};
+
+// The app is served under the CSP the Tauri shell applies, so a violation
+// shows up as a console error and fails the run.
+const CSP = JSON.parse(
+  await readFile(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"),
+).app?.security?.csp;
+
+let failed = 0;
+function check(name, condition, detail = "") {
+  if (condition) {
+    console.log(`PASS ${name}`);
+  } else {
+    failed += 1;
+    console.log(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
+  }
+}
+
+const server = createServer(async (request, response) => {
+  const pathname = decodeURIComponent(new URL(request.url ?? "/", "http://x").pathname);
+  const file = normalize(join(DIST, pathname === "/" ? "index.html" : pathname.slice(1)));
+  if (!file.startsWith(DIST.endsWith(sep) ? DIST : DIST + sep)) {
+    response.writeHead(403).end();
+    return;
+  }
+  try {
+    const data = await readFile(file);
+    const headers = { "content-type": MIME[extname(file)] ?? "application/octet-stream" };
+    if (extname(file) === ".html" && typeof CSP === "string") {
+      headers["content-security-policy"] = CSP;
+    }
+    response.writeHead(200, headers);
+    response.end(data);
+  } catch {
+    response.writeHead(404).end();
+  }
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await engine.launch({
+  executablePath: (engine === chromium && process.env.CHROMIUM) || undefined,
+});
+const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+const page = await context.newPage();
+const errors = [];
+page.on("pageerror", (error) => errors.push(String(error)));
+page.on("console", (message) => {
+  if (message.type() === "error") errors.push(message.text());
+});
+
+const saved = () => page.waitForFunction(() => document.querySelector("#status").dataset.state === "saved", null, { timeout: 5000 });
+const sourceText = () => page.locator("#canonical").inputValue();
+async function focusEnd() {
+  await page.locator(".odoc").click();
+  await page.waitForTimeout(80);
+  await page.keyboard.press("Control+End");
+  await page.waitForTimeout(80);
+}
+
+try {
+  await page.goto(`${base}/index.html`);
+  await page.waitForSelector("#editor .odoc");
+  check("the app mounts the editor", (await page.locator("#editor .odoc").count()) === 1);
+
+  await page.click("#toggle-source");
+  await page.waitForTimeout(300);
+  const template = await sourceText();
+
+  // Typing reaches the source panel, the autosave and the sidebar.
+  await focusEnd();
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("* TODO Buy milk");
+  await page.waitForFunction(() => document.querySelector("#canonical").value.includes("* TODO Buy milk"));
+  check("typing reaches the source panel", (await sourceText()).startsWith(template.replace(/\n$/, "")));
+  await saved();
+  check("the note autosaves", true);
+
+  // Schedule from the heading's calendar button.
+  const heading = page.locator(".odoc-h", { hasText: "Buy milk" });
+  await heading.hover();
+  await heading.locator(".odoc-sched").click();
+  await page.waitForSelector(".schedule-popover");
+  await page.locator(".schedule-quick-button", { hasText: "Today" }).click();
+  if (await page.locator(".schedule-popover").count()) {
+    await page.locator(".schedule-popover .schedule-primary").first().click();
+  }
+  await page.waitForSelector(".odoc-chip-scheduled");
+  await page.waitForFunction(() => /SCHEDULED/.test(document.querySelector("#canonical").value));
+  check("scheduling writes a planning line", /\* TODO Buy milk\nSCHEDULED: <\d{4}-\d\d-\d\d \w{3}>/.test(await sourceText()), await sourceText());
+  await saved();
+  await page.waitForFunction(() => [...document.querySelectorAll("#agenda .agenda-title")].some((node) => node.textContent.includes("Buy milk")), null, { timeout: 5000 });
+  check("the agenda sidebar lists the task", true);
+
+  // Done stamps CLOSED.
+  await heading.locator(".odoc-h-text").click();
+  await page.waitForTimeout(80);
+  await page.keyboard.press("Control+Enter");
+  await page.keyboard.press("Control+Enter");
+  await page.waitForFunction(() => /\* DONE Buy milk\nSCHEDULED: <[^>]+> CLOSED: /.test(document.querySelector("#canonical").value), null, { timeout: 5000 });
+  check("marking done stamps CLOSED", (await heading.locator(".odoc-kw").innerText()) === "DONE");
+
+  // The file map jumps to a heading.
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("notes under the task");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("* Second heading");
+  await page.waitForFunction(() => document.querySelector("#canonical").value.includes("* Second heading"));
+  check(
+    "Enter on a scheduled heading keeps its dates with it",
+    /\* DONE Buy milk\nSCHEDULED: <[^>]+> CLOSED: <[^>]+>\nnotes under the task\n\* Second heading\n$/.test(await sourceText()),
+    JSON.stringify(await sourceText()),
+  );
+  await page.click("#toggle-map");
+  await page.waitForFunction(() => [...document.querySelectorAll(".map-outline-row")].some((row) => row.textContent.includes("Second heading")));
+  await page.locator(".map-outline-row", { hasText: "Buy milk" }).click();
+  await page.waitForTimeout(200);
+  const caretLine = await page.evaluate(() => window.getSelection().anchorNode?.parentElement?.closest(".odoc-h")?.textContent ?? "");
+  check("the file map moves the caret to the heading", caretLine.includes("Buy milk"), caretLine);
+
+  // The source panel edits the page without rebuilding the editor.
+  await page.click("#toggle-source");
+  await page.waitForTimeout(250);
+  const before = await sourceText();
+  await page.evaluate(() => { window.__editorElement = document.querySelector("#editor .odoc"); });
+  await page.locator("#canonical").fill(`${before}- [ ] from the source panel\n`);
+  await page.waitForSelector(".odoc-li");
+  check("source edits appear in the page", (await page.locator(".odoc-li").innerText()).includes("from the source panel"));
+  check("the editor was kept, not rebuilt", await page.evaluate(() => window.__editorElement === document.querySelector("#editor .odoc")));
+  await saved();
+
+  if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT });
+
+  check("no page errors", errors.length === 0, errors.join(" | "));
+} catch (error) {
+  failed += 1;
+  console.log(`FAIL crashed: ${error}`);
+  console.log(errors.join("\n"));
+  if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT }).catch(() => {});
+} finally {
+  await browser.close();
+  server.close();
+}
+process.exit(failed === 0 ? 0 : 1);

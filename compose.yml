@@ -1,0 +1,28 @@
+# An always-on Inkeri peer. It keeps your devices' changes, encrypted so
+# that it cannot read them, and passes them on when the devices are not
+# online together.
+#
+#   1. docker compose up -d
+#   2. docker compose logs      # prints the peer's code
+#   3. On one of your paired devices, open Live and enter the code under
+#      "Always-on peer". Your other devices learn of the peer by themselves.
+
+# Names the container and the volume, whatever this folder is called.
+name: inkeri
+
+services:
+  peer:
+    build:
+      context: .
+      dockerfile: crates/p2p/Dockerfile
+    image: inkeri-peer
+    restart: unless-stopped
+    ports:
+      # Lets devices reach the peer directly. Remove it and they still
+      # connect, through a relay.
+      - "4433:4433/udp"
+    volumes:
+      - peer-records:/data
+
+volumes:
+  peer-records:

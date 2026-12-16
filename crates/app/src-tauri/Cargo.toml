@@ -1,0 +1,30 @@
+[package]
+name = "inkeri-app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Inkeri Tauri shell"
+
+[workspace]
+
+# Xcode links the iPad app from the static library.
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+inkeri-store = { path = "../../store" }
+# Live editing of shared pages: the peer-to-peer node runs inside the app.
+inkeri-p2p = { path = "../../p2p" }
+tokio = { version = "1", features = ["sync"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+# Web links, and showing an export in the Finder.
+tauri-plugin-opener = "2"
+
+# The save panel. An iPad has none; exports go to the app's folder there.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+tauri-plugin-dialog = "2"

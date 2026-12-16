@@ -1,0 +1,3 @@
+public/inkeri_core_wasm.wasm
+src-tauri/target/
+src-tauri/gen/

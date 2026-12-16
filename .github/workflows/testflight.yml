@@ -1,0 +1,117 @@
+name: testflight
+
+# Builds the Mac and iPad apps, signs them and sends them to TestFlight: for
+# a version tag (v*), or when started by hand. docs/releasing.md says how to
+# set it up. The APPLE_* secrets have the usual names, so they can come from the
+# organization; one set in the "testflight" environment is used instead.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which app to build
+        type: choice
+        options: [both, mac, ipad]
+        default: both
+      upload:
+        description: Send it to TestFlight (off only builds and signs)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+env:
+  # Apple wants every build of a version to have a higher number than the last.
+  BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}.0
+
+jobs:
+  mac:
+    name: mac
+    if: ${{ github.event_name == 'push' || inputs.platform != 'ipad' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: testflight
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            crates/app/src-tauri -> target
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/app/package-lock.json
+      - name: Install
+        run: npm ci
+        working-directory: crates/app
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Build and sign
+        run: scripts/apple/build-mac.sh out/Inkeri.pkg
+        env:
+          APPLE_DISTRIBUTION_P12: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_CERTIFICATE }}
+          APPLE_INSTALLER_P12_PASSWORD: ${{ secrets.APPLE_INSTALLER_CERTIFICATE_PASSWORD }}
+          APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          MAC_PROVISIONING_PROFILE: ${{ secrets.MAC_PROVISIONING_PROFILE }}
+      - name: Send to TestFlight
+        if: ${{ github.event_name == 'push' || inputs.upload }}
+        run: scripts/apple/upload.sh macos out/Inkeri.pkg
+        env:
+          APPSTORE_API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPLE_API_KEY }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER }}
+
+  ipad:
+    name: ipad
+    if: ${{ github.event_name == 'push' || inputs.platform != 'mac' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: testflight
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust targets
+        run: rustup target add aarch64-apple-ios wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            crates/app/src-tauri -> target
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/app/package-lock.json
+      - name: Install
+        run: npm ci
+        working-directory: crates/app
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Build and sign
+        run: scripts/apple/build-ipad.sh out/Inkeri.ipa
+        env:
+          APPLE_DISTRIBUTION_P12: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          IPAD_PROVISIONING_PROFILE: ${{ secrets.IPAD_PROVISIONING_PROFILE }}
+      - name: Send to TestFlight
+        if: ${{ github.event_name == 'push' || inputs.upload }}
+        run: scripts/apple/upload.sh ios out/Inkeri.ipa
+        env:
+          APPSTORE_API_KEY: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPLE_API_KEY }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER }}
