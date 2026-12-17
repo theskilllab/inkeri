@@ -1,4 +1,5 @@
 import "./styles.css";
+import "./themes.css";
 import { createDocEditor } from "./doc/editor";
 import type { DocEditor, ScheduleRequest, StampRequest, TextStyle } from "./doc/editor";
 import "./doc/doc.css";
@@ -13,7 +14,9 @@ import type { LiveLink, LiveResponse } from "./live";
 import { createDevicesPanel } from "./ui/devices";
 import { scanCode } from "./scan";
 import { createLivePanel, type LivePanel } from "./ui/live";
-import { SpaceSync, type Bound } from "./space";
+import { SpaceSync, UNPAIRED, type Bound } from "./space";
+import type { SaveState } from "./sync-state";
+import { createSyncButton, type SyncButton } from "./ui/sync-button";
 import { applyImport, previewImport } from "./import";
 import type { AgendaItem, PageDoc, PagesApi, PageSummary } from "./pages";
 import type { Diagnostic, OrgDocument } from "./types";
@@ -26,7 +29,8 @@ import { renderFileMap, setActiveHeadingRow } from "./ui/file-map";
 import { fillIcons, type IconName } from "./ui/icons";
 import { openMenu } from "./ui/menu";
 import { loadNetwork, renderNetwork } from "./ui/network";
-import { folderPath, folderPaths, renderPageTree } from "./ui/page-tree";
+import { allFolders, changedFolders, folderPath, isWithin, joinPath, movedPath, nameOf, nameProblem, parentOf } from "./folders";
+import { renderPageTree, type Naming } from "./ui/page-tree";
 import { openPalette, type PaletteCommand } from "./ui/palette";
 import { promptDialog } from "./ui/prompt";
 import { attachSelectionBar, type SelectionAction } from "./ui/selection-bar";
@@ -47,8 +51,10 @@ import {
 import { openSchedule } from "./ui/schedule";
 import { showToast } from "./ui/toast";
 import { followVisibleArea } from "./ui/viewport";
+import { joinTitleBar } from "./ui/window";
 
 fillIcons();
+void joinTitleBar([...document.querySelectorAll<HTMLElement>(".sidebar-toolbar, .centre-bar")]);
 
 const app = element<HTMLDivElement>("app");
 const sidebar = element<HTMLElement>("sidebar");
@@ -111,6 +117,8 @@ const PANE_IDS = Object.keys(PANES) as OpenPane[];
 
 /** Below this width one thing at a time has the whole screen. */
 const PHONE_BELOW = 768;
+/** Window widths below this have the sidebar over the note. */
+const FLOAT_BELOW = 1024;
 
 /** The buttons at the bottom of a phone's screen, apart from Search. */
 type PhoneTab = "journal" | "pages" | "agenda";
@@ -131,6 +139,7 @@ let liveShare: { code: string; peers: number; offline: boolean; personal: boolea
 // Pairing with the person's own devices; exists once the hub is reachable.
 let space: SpaceSync | null = null;
 let liveAvailable = true;
+let syncButton: SyncButton | null = null;
 let livePanel: LivePanel | null = null;
 const devicesPanel = createDevicesPanel({
   onOpen: async () => {
@@ -145,6 +154,9 @@ const devicesPanel = createDevicesPanel({
   onJoin: joinPairing,
   onLeave: async () => space?.leave(),
   onRename: async (name) => (await reachSpace()).rename(name),
+  onSyncNow: async () => (await reachSpace()).syncNow(),
+  onOffline: async (offline) => (await reachSpace()).setOffline(offline),
+  onRelay: async (address) => (await reachSpace()).setRelay(address),
   onPeerAdd: async (code) => void (await (await reachSpace()).addPeer(code)),
   scan: isTauri && isIos ? scanCode : null,
 });
@@ -156,6 +168,10 @@ let agendaOpen = false;
 /** On a phone: the list the open note lies over, and whether it does. */
 let phoneTab: PhoneTab = "journal";
 let reading = true;
+/** The sidebar is open over the note; see `sidebarFloats`. */
+let sidebarOver = false;
+/** A folder in the page list that is being given a name. */
+let naming: Naming | null = null;
 let settings: SettingsController;
 let agenda: AgendaController;
 let activeHeading: number | null = null;
@@ -318,6 +334,7 @@ function setSaveState(
   if (detail) status.title = detail;
   else if (state === "dirty") status.title = "Changes are not saved yet";
   else if (state === "saved") status.title = "";
+  renderSync();
 }
 
 function pageTitle(value: string): string {
@@ -714,7 +731,7 @@ async function movePage(noteId: string): Promise<void> {
         label: "Folder",
         value: folderPath(row.folder),
         placeholder: "Work/Plans, or empty for none",
-        suggestions: folderPaths(pageRows),
+        suggestions: folders(),
         optional: true,
       },
     ],
@@ -722,14 +739,8 @@ async function movePage(noteId: string): Promise<void> {
   );
   if (!answer) return;
   try {
-    if (noteId === activePageId) {
-      if (paneWriter !== null) flushPaneSync();
-      if (!(await saveCurrentPage())) return;
-    }
-    const before = await pagesClient.openPage(noteId);
-    if (!before) return;
     const folder = folderPath(answer.folder);
-    showStored(await pagesClient.savePage(noteId, setPageFolder(before.source, folder)));
+    if (!(await putInFolder(noteId, folder))) return;
     selectFolder(folder);
     await refreshPages();
   } catch (error) {
@@ -737,10 +748,138 @@ async function movePage(noteId: string): Promise<void> {
   }
 }
 
+/** Writes the folder into the page. False when the page could not be saved. */
+async function putInFolder(noteId: string, folder: string): Promise<boolean> {
+  if (noteId === activePageId) {
+    if (paneWriter !== null) flushPaneSync();
+    if (!(await saveCurrentPage())) return false;
+  }
+  const before = await pagesClient.openPage(noteId);
+  if (!before) return false;
+  showStored(await pagesClient.savePage(noteId, setPageFolder(before.source, folder)));
+  return true;
+}
+
+function folders(): string[] {
+  return allFolders(
+    pageRows.filter((page) => page.kind === "page"),
+    ui.folders,
+  );
+}
+
 /** Where a new page goes: the selected folder, as long as it exists. */
 function newPageFolder(): string {
   const folder = ui.selectedFolder ?? "";
-  return folderPaths(pageRows).includes(folder) ? folder : "";
+  return folders().includes(folder) ? folder : "";
+}
+
+/** Shows a field in the page list for the name of a folder. */
+function nameFolder(parent: string, path: string | null = null): void {
+  naming = { parent, path, value: path ? nameOf(path) : "", error: null };
+  if (settingsOpen) closeSettings();
+  if (isPhone()) showPhoneTab("pages");
+  else if (sidebarFloats()) floatSidebar(true);
+  else ui.sidebarVisible = true;
+  ui.sections.pages = true;
+  ui.collapsed.pages = false;
+  if (parent) selectFolder(parent);
+  applySectionState();
+  applyLayout();
+  renderPages();
+  focusFolderName();
+}
+
+function focusFolderName(): void {
+  const input = pagesList.querySelector<HTMLInputElement>(".folder-input");
+  input?.focus();
+  input?.select();
+  input?.scrollIntoView({ block: "nearest" });
+}
+
+function focusFolder(path: string): void {
+  pagesList.querySelector<HTMLElement>(`[data-folder="${CSS.escape(path)}"]`)?.focus();
+}
+
+async function finishNaming(refocus: boolean): Promise<void> {
+  const asked = naming;
+  if (!asked) return;
+  const name = asked.value.trim().replace(/\s+/g, " ");
+  const path = joinPath(asked.parent, name);
+  if (path !== asked.path) {
+    asked.error = nameProblem(name, asked.parent, folders(), asked.path ?? undefined);
+    if (asked.error) {
+      renderPages();
+      if (refocus) focusFolderName();
+      return;
+    }
+  }
+  naming = null;
+  if (asked.path === null) {
+    ui.folders = [...ui.folders, path];
+    selectFolder(path);
+    void persistUi();
+    void space?.setFolders({ [path]: true });
+  } else if (path !== asked.path) {
+    await changeFolder(asked.path, path);
+  }
+  renderPages();
+  if (refocus) focusFolder(path);
+}
+
+/** Renames a folder, or deletes it when `to` is null: its pages move up. */
+async function changeFolder(from: string, to: string | null): Promise<void> {
+  const target = to ?? parentOf(from);
+  const moving = pageRows.filter((page) => page.kind === "page" && isWithin(folderPath(page.folder), from));
+  let failed = 0;
+  for (const page of moving) {
+    try {
+      if (!(await putInFolder(page.noteId, movedPath(folderPath(page.folder), from, target) ?? ""))) failed += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  const { made, set } = changedFolders(ui.folders, from, to);
+  ui.folders = made;
+  ui.openFolders = [...new Set(ui.openFolders.map((path) => movedPath(path, from, target) ?? path))].filter(Boolean);
+  ui.selectedFolder = movedPath(ui.selectedFolder ?? "", from, target) ?? ui.selectedFolder;
+  void persistUi();
+  void space?.setFolders(set);
+  await refreshPages();
+  if (failed > 0) {
+    showToast(`${failed} of ${moving.length} pages could not be moved and are still in “${nameOf(from)}”.`, { kind: "error" });
+  }
+}
+
+async function deleteFolder(path: string): Promise<void> {
+  const inside = pageRows.filter((page) => page.kind === "page" && isWithin(folderPath(page.folder), path)).length;
+  const parent = parentOf(path);
+  const place = parent ? `“${nameOf(parent)}”` : "the top level";
+  const confirmed = await confirmDialog(
+    `Delete “${nameOf(path)}”?`,
+    inside === 0
+      ? "There are no pages in this folder."
+      : `${inside} ${inside === 1 ? "page" : "pages"} inside will move to ${place}. No pages are deleted.`,
+    "Delete folder",
+  );
+  if (confirmed) await changeFolder(path, null);
+}
+
+function openFolderMenu(path: string, anchor: HTMLElement): void {
+  openMenu(anchor, `Actions for the folder ${nameOf(path)}`, [
+    {
+      label: "New page here",
+      icon: "plus",
+      run: () => {
+        selectFolder(path);
+        if (settingsOpen) closeSettings();
+        if (agendaOpen) closeAgendaView();
+        void createPage();
+      },
+    },
+    { label: "New folder here", icon: "folderplus", run: () => nameFolder(path) },
+    { label: "Rename", icon: "pencil", run: () => nameFolder(parentOf(path), path) },
+    { label: "Delete folder", icon: "trash", danger: true, run: () => void deleteFolder(path) },
+  ]);
 }
 
 /** Selects a folder and unfolds it and everything above it. */
@@ -1029,6 +1168,12 @@ function useLiveLink(link: LiveLink): void {
       renderLive();
     },
     journalSeed: journalTemplate,
+    folders: () => ui.folders,
+    onFolders: (paths) => {
+      ui.folders = paths;
+      void persistUi();
+      renderPages();
+    },
   });
   activePages = space.wrap();
 }
@@ -1066,15 +1211,43 @@ function renderLive(): void {
     hasPage: activePageId !== null,
     journal: journalDate !== null,
     share: liveShare,
-    paired: info?.paired ?? false,
   });
   devicesPanel.render({
     available: liveAvailable,
-    paired: info?.paired ?? false,
     name: info?.name ?? defaultDeviceName(),
-    others: info?.others ?? [],
-    peers: info?.peers ?? 0,
-    peersLinked: info?.peersLinked ?? 0,
+    space: info ?? UNPAIRED,
+  });
+  renderSync();
+}
+
+/** How long one's own relay may take to answer before that is worth a word. */
+const RELAY_PATIENCE_MS = 8000;
+let relayLost = false;
+let relayTimer = 0;
+let lastSynced: Date | null = null;
+
+function renderSync(): void {
+  const info = space?.info ?? UNPAIRED;
+  const { sync } = info;
+  if (sync.relay.own === null || sync.relay.connected || sync.offline) {
+    window.clearTimeout(relayTimer);
+    relayTimer = 0;
+    relayLost = false;
+  } else if (!relayTimer) {
+    relayTimer = window.setTimeout(() => {
+      relayLost = true;
+      renderSync();
+    }, RELAY_PATIENCE_MS);
+  }
+  const save = (status.dataset.state as SaveState | undefined) ?? "saved";
+  if (save === "saved" && info.reachable && sync.reach > 0 && sync.waiting === 0) lastSynced = new Date();
+  syncButton?.render({
+    save,
+    saveDetail: status.title,
+    space: info,
+    shared: liveShare !== null && !liveShare.personal,
+    relayLost,
+    lastSynced,
   });
 }
 
@@ -1650,6 +1823,7 @@ function paletteCommands(): PaletteCommand[] {
   };
   return [
     { label: "New page", icon: "plus", run: () => { leaveViews(); void createPage(); } },
+    { label: "New folder", icon: "folderplus", run: () => { leaveViews(); nameFolder(newPageFolder()); } },
     { label: "Today's journal", icon: "book", run: () => { leaveViews(); void openTodayJournal(); } },
     { label: "Agenda", icon: "agenda", run: () => { if (settingsOpen) closeSettings(); openAgendaView(); } },
     { label: "Import a file", icon: "file", run: () => { leaveViews(); void importCurrentNote(); } },
@@ -1772,7 +1946,7 @@ function empty(text: string): HTMLElement {
 
 function renderPages(): void {
   const list = pageRows.filter((page) => page.kind === "page");
-  const paths = folderPaths(list);
+  const paths = folders();
   if (paths.length > 0 && !ui.openFoldersInitialised) {
     ui.openFolders = paths;
     ui.openFoldersInitialised = true;
@@ -1782,11 +1956,25 @@ function renderPages(): void {
   const add = element("new-page");
   add.title = folder ? `New page in ${folder}` : "New page";
   add.setAttribute("aria-label", add.title);
-  if (list.length === 0) {
+  const addFolder = element("new-folder");
+  addFolder.title = folder ? `New folder in ${folder}` : "New folder";
+  addFolder.setAttribute("aria-label", addFolder.title);
+  if (list.length === 0 && paths.length === 0 && !naming) {
     pagesList.replaceChildren(empty("No pages yet. Create one to get started."));
   } else {
     renderPageTree(pagesList, {
       pages: list,
+      folders: ui.folders,
+      naming,
+      onName: (refocus) => void finishNaming(refocus),
+      onNameCancel: () => {
+        const back = naming?.path ?? naming?.parent ?? "";
+        naming = null;
+        renderPages();
+        if (back) focusFolder(back);
+        else element("new-folder").focus();
+      },
+      onFolderMenu: openFolderMenu,
       activePageId: agendaOpen || settingsOpen ? null : activePageId,
       openFolders: ui.openFolders,
       selectedFolder: folder,
@@ -1810,12 +1998,12 @@ function toggleFolder(path: string): void {
   void persistUi();
   renderPages();
   // The rows were drawn anew; the keyboard stays on the folder.
-  pagesList.querySelector<HTMLElement>(`[data-folder="${CSS.escape(path)}"]`)?.focus();
+  focusFolder(path);
 }
 
 function openPageMenu(page: PageSummary, anchor: HTMLElement): void {
   openMenu(anchor, `Actions for ${page.title}`, [
-    { label: "Rename", icon: "italic", run: () => void renamePage(page.noteId) },
+    { label: "Rename", icon: "pencil", run: () => void renamePage(page.noteId) },
     { label: "Move to folder", icon: "folder", run: () => void movePage(page.noteId) },
     { label: "Delete", icon: "trash", danger: true, run: () => void deletePage(page.noteId) },
   ]);
@@ -1823,6 +2011,26 @@ function openPageMenu(page: PageSummary, anchor: HTMLElement): void {
 
 function isPhone(): boolean {
   return window.innerWidth < PHONE_BELOW;
+}
+
+/** Too narrow for the sidebar beside the note, as on an iPad held upright. */
+function sidebarFloats(): boolean {
+  return !isPhone() && window.innerWidth < FLOAT_BELOW;
+}
+
+function sidebarShown(): boolean {
+  return sidebarFloats() ? sidebarOver : ui.sidebarVisible;
+}
+
+/** Shows or puts away the sidebar over the note. */
+function floatSidebar(open: boolean, refocus = true): void {
+  if (sidebarOver === open) return;
+  sidebarOver = open;
+  if (open && ui.pane !== "none") togglePane("none");
+  applyLayout();
+  if (!sidebarFloats()) return;
+  if (open) (sidebar.querySelector<HTMLElement>('[aria-current="page"]') ?? element("search-button")).focus();
+  else if (refocus) sidebarToggle.focus();
 }
 
 /** What has the screen on a phone. */
@@ -1835,6 +2043,7 @@ function phoneScreen(): PhoneTab | "note" | "settings" {
 
 /** The open note gets the screen; its list is where Back leads to. */
 function showNote(): void {
+  sidebarOver = false;
   reading = true;
   phoneTab = journalDate ? "journal" : "pages";
   applyLayout();
@@ -2123,8 +2332,13 @@ function bindShell(): void {
     onShare: shareLivePage,
     onJoin: joinLivePage,
     onStop: stopLivePage,
-    onDevices: () => openSettings("devices"),
     onCopyDay: copyJournalDayToPage,
+  });
+  syncButton = createSyncButton(element<HTMLButtonElement>("sync-button"), {
+    onOpen: () => void space?.reconcile(),
+    onSyncNow: async () => (await reachSpace()).syncNow(),
+    onOffline: async (offline) => (await reachSpace()).setOffline(offline),
+    onSettings: () => openSettings("devices"),
   });
   const known = knownLiveLink();
   if (known) useLiveLink(known);
@@ -2153,6 +2367,10 @@ function bindShell(): void {
     });
   }
 
+  element<HTMLButtonElement>("new-folder").addEventListener("click", () => {
+    if (naming) focusFolderName();
+    else nameFolder(newPageFolder());
+  });
   element<HTMLButtonElement>("new-page").addEventListener("click", () => void createPage());
   element("search-button").addEventListener("click", openSearch);
   element<HTMLInputElement>("page-import-file").addEventListener("change", (event) => {
@@ -2178,6 +2396,10 @@ function bindShell(): void {
     // ⌘\ with a keyboard on a phone.
     if (isPhone()) {
       goBack();
+      return;
+    }
+    if (sidebarFloats()) {
+      floatSidebar(!sidebarOver);
       return;
     }
     ui.sidebarVisible = !ui.sidebarVisible;
@@ -2229,6 +2451,10 @@ function bindShell(): void {
     if (paneWriter === "source") flushPaneSync();
   });
   scrim.addEventListener("click", () => {
+    if (sidebarFloats() && sidebarOver) {
+      floatSidebar(false);
+      return;
+    }
     if (ui.pane !== "none") togglePane("none");
   });
 
@@ -2301,6 +2527,11 @@ function bindShell(): void {
     }
     if (event.key === "Escape") {
       if (dialogOpen()) return;
+      if (sidebarFloats() && sidebarOver) {
+        event.preventDefault();
+        floatSidebar(false);
+        return;
+      }
       if (settingsOpen) {
         event.preventDefault();
         closeSettings();
@@ -2474,7 +2705,11 @@ function applyLayout(): void {
   for (const button of phoneBar.querySelectorAll<HTMLElement>("[data-tab]")) {
     button.setAttribute("aria-current", button.dataset.tab === screen ? "page" : "false");
   }
-  app.dataset.sidebar = ui.sidebarVisible ? "visible" : "hidden";
+  const floats = sidebarFloats();
+  if (!floats) sidebarOver = false;
+  const modalSidebar = floats && sidebarOver;
+  app.dataset.sidebar = sidebarShown() ? "visible" : "hidden";
+  app.dataset.float = floats ? "true" : "false";
   app.dataset.dockPane = dockPane ? "true" : "false";
   app.dataset.pane = paneVisible ? "open" : "closed";
   app.dataset.settings = settingsOpen ? "open" : "closed";
@@ -2488,8 +2723,8 @@ function applyLayout(): void {
 
   sidebar.toggleAttribute("inert", modalPane);
   sidebar.setAttribute("aria-hidden", modalPane ? "true" : "false");
-  centre?.toggleAttribute("inert", modalPane);
-  centre?.setAttribute("aria-hidden", modalPane ? "true" : "false");
+  centre?.toggleAttribute("inert", modalPane || modalSidebar);
+  centre?.setAttribute("aria-hidden", modalPane || modalSidebar ? "true" : "false");
   for (const id of PANE_IDS) {
     const { toggle, tab, panel } = PANES[id];
     const active = ui.pane === id;
@@ -2527,8 +2762,8 @@ function applyLayout(): void {
   } else if (wasVisible && !paneVisible && paneOpener) {
     paneOpener.focus();
   }
-  scrim.classList.toggle("hidden", dockPane || !paneVisible);
-  sidebarToggle.setAttribute("aria-label", ui.sidebarVisible ? "Hide sidebar" : "Show sidebar");
+  scrim.classList.toggle("hidden", !modalPane && !modalSidebar);
+  sidebarToggle.setAttribute("aria-label", sidebarShown() ? "Hide sidebar" : "Show sidebar");
   settingsButton.setAttribute("aria-pressed", settingsOpen ? "true" : "false");
   renderBreadcrumb();
   if (phoneChanged) applySectionState();
@@ -2540,6 +2775,7 @@ function openAgendaView(): void {
 }
 
 function showAgendaView(recordVisit: boolean): void {
+  sidebarOver = false;
   phoneTab = "agenda";
   if (!agendaOpen) {
     agendaOpen = true;
@@ -2637,6 +2873,7 @@ function openSettings(section?: string): void {
     reading = false;
   }
   settingsOpen = true;
+  sidebarOver = false;
   settings.open(section);
   app.dataset.settings = "open";
   settingsButton.setAttribute("aria-pressed", "true");

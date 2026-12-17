@@ -1,20 +1,19 @@
-// Settings → Devices: add a device by QR code, let one in, see which are
-// paired, and use an always-on peer. The logic is in `main.ts` and
+// Settings → Sync and devices: add a device by QR code, let one in, see which
+// are paired, work offline, and choose the relay and an always-on peer. The logic is in `main.ts` and
 // `space.ts`; this file draws what it is told and reports clicks.
 
 import { renderSVG } from "uqr";
 
+import { UNPAIRED, type SpaceInfo } from "../space";
+import { presence, relayState } from "../sync-state";
 import { create } from "./dom";
 
 export interface DevicesModel {
   /** False when the hub cannot be reached (a browser without the service). */
   available: boolean;
-  paired: boolean;
   /** What this device is called. */
   name: string;
-  others: { id: string; name: string | null; linked: boolean }[];
-  peers: number;
-  peersLinked: number;
+  space: SpaceInfo;
 }
 
 /** Another device that used the code on screen and wants to be let in. */
@@ -35,6 +34,10 @@ export interface DevicesActions {
   onJoin(code: string, onNumber: (number: string) => void): Promise<void>;
   onLeave(): Promise<void>;
   onRename(name: string): Promise<void>;
+  onSyncNow(): Promise<void>;
+  onOffline(offline: boolean): Promise<void>;
+  /** An empty address is for the public relays. */
+  onRelay(address: string): Promise<void>;
   onPeerAdd(code: string): Promise<void>;
   /** Reads a QR code with the camera; `null` when called off. */
   scan: (() => Promise<string | null>) | null;
@@ -64,17 +67,15 @@ export function createDevicesPanel(actions: DevicesActions): DevicesPanel {
   const element = create("div", "devices");
   let model: DevicesModel = {
     available: true,
-    paired: false,
     name: "",
-    others: [],
-    peers: 0,
-    peersLinked: 0,
+    space: UNPAIRED,
   };
   let step: Step = { at: "idle" };
   let shown = false;
   let working = false;
   let problem = "";
   let notice = "";
+  let focusedLast: string | undefined = "";
   let clock: ReturnType<typeof setInterval> | null = null;
 
   const go = (next: Step) => {
@@ -143,6 +144,7 @@ export function createDevicesPanel(actions: DevicesActions): DevicesPanel {
     action: string,
     value: string,
     submit: (text: string) => void,
+    empty = false,
   ) => {
     const form = create("form", "devices-field");
     const input = create("input", "devices-input");
@@ -161,7 +163,7 @@ export function createDevicesPanel(actions: DevicesActions): DevicesPanel {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const text = input.value.trim();
-      if (text) submit(text);
+      if (text || empty) submit(text);
     });
     return form;
   };
@@ -206,7 +208,7 @@ export function createDevicesPanel(actions: DevicesActions): DevicesPanel {
     const time = create("p", "settings-row-help", "The code works once. It ends in ");
     time.append(create("span", "devices-left", left(at.until)), ".");
     return card(
-      create("p", "devices-say", "On your other device, open Settings → Devices and scan this:"),
+      create("p", "devices-say", "On your other device, open Settings → Sync and devices and scan this:"),
       picture,
       create("p", "settings-row-help", "No camera there? Copy the code and paste it instead:"),
       line,
@@ -262,7 +264,7 @@ export function createDevicesPanel(actions: DevicesActions): DevicesPanel {
     else if (step.at === "asked") block("Add a device", drawAsk(step.ask));
     else if (step.at === "joining") block("Pair this device", drawJoining(step.number));
     else {
-      const offer = button("devices-offer", "Show a code", model.paired ? "ghost" : "primary", () =>
+      const offer = button("devices-offer", "Show a code", model.space.paired ? "ghost" : "primary", () =>
         void run(async () => {
           const { code, seconds } = await actions.onOffer();
           if (shown) go({ at: "offering", code, until: Date.now() + seconds * 1000 });
@@ -270,7 +272,7 @@ export function createDevicesPanel(actions: DevicesActions): DevicesPanel {
         }),
       );
       const rows = [row("Add a device", "Shows a QR code here for the new device to scan.", offer)];
-      if (model.others.length === 0) {
+      if (model.space.others.length === 0) {
         const { scan } = actions;
         const controls: HTMLElement[] = [];
         if (scan) {
@@ -305,9 +307,10 @@ export function createDevicesPanel(actions: DevicesActions): DevicesPanel {
       void run(() => actions.onRename(text)),
     );
     const rows = [row("This device", "", name)];
-    for (const other of model.others) {
-      const state = create("span", "devices-state", other.linked ? "Connected" : "Not connected");
-      state.dataset.linked = String(other.linked);
+    const { offline } = model.space.sync;
+    for (const other of model.space.others) {
+      const state = create("span", "devices-state", presence(other, offline));
+      state.dataset.linked = String(other.linked && !offline);
       const node = row(other.name ?? "Unnamed device", "", state);
       node.classList.add("devices-other");
       rows.push(node);
@@ -315,11 +318,50 @@ export function createDevicesPanel(actions: DevicesActions): DevicesPanel {
     block("My devices", ...rows);
   }
 
+  function drawStatus(): void {
+    const { offline } = model.space.sync;
+    block(
+      "Syncing",
+      row(
+        offline ? "You are working offline" : "Your devices sync as you type",
+        offline
+          ? "Changes are saved on this device and sync when you go online."
+          : "Work offline to stop until you go online again. Changes are then only saved here.",
+        ...(offline
+          ? []
+          : [button("devices-sync-now", "Sync now", "ghost", () => void run(actions.onSyncNow))]),
+        button("devices-offline", offline ? "Go online" : "Work offline", offline ? "primary" : "ghost", () =>
+          void run(() => actions.onOffline(!offline)),
+        ),
+      ),
+    );
+  }
+
+  function drawRelay(): void {
+    const { sync } = model.space;
+    const relay = relayState(sync);
+    const address = field("devices-relay", "relay.example.com", "Save", sync.relay.own ?? "", (text) =>
+      void run(async () => {
+        await actions.onRelay(text);
+        notice = text ? "This device now uses your relay." : "This device now uses the public relays.";
+      }), true);
+    address.querySelector("input")!.setAttribute("aria-label", "Relay address");
+    const node = row(
+      "Relay address",
+      "Helps devices on different networks find each other, and passes on what it cannot read when they can't connect directly. Leave it empty for the public relays, or enter one you run yourself.",
+      address,
+    );
+    const state = create("span", "settings-row-help", `${relay.name} · ${relay.state}`);
+    state.id = "devices-relay-state";
+    node.querySelector(".settings-row-text")!.append(state);
+    block("Relay", node);
+  }
+
   function drawPeer(): void {
     const status =
-      model.peers === 0
+      model.space.peers === 0
         ? "Your devices sync when they are open at the same time. An always-on peer keeps changes for the ones that are not. It cannot read your notes."
-        : `${model.peers === 1 ? "1 always-on peer" : `${model.peers} always-on peers`}; ${model.peersLinked} connected now. It keeps changes for devices that are not open, and cannot read your notes.`;
+        : `${model.space.peers === 1 ? "1 always-on peer" : `${model.space.peers} always-on peers`}; ${model.space.peersLinked} connected now. It keeps changes for devices that are not open, and cannot read your notes.`;
     const node = row(
       "Always-on peer",
       status,
@@ -364,22 +406,33 @@ export function createDevicesPanel(actions: DevicesActions): DevicesPanel {
       line.setAttribute("role", kind === "error" ? "alert" : "status");
       element.append(line);
     }
-    if (model.paired && model.others.length > 0) drawDevices();
-    drawAdd();
-    if (model.paired && model.others.length > 0) drawPeer();
+    const paired = model.space.paired && model.space.others.length > 0;
+    if (paired) {
+      drawStatus();
+      drawDevices();
+    }
+    if (!model.space.sync.offline) drawAdd();
+    if (paired && !model.space.sync.offline) drawPeer();
+    drawRelay();
     for (const input of element.querySelectorAll<HTMLInputElement>("input:not([readonly])")) {
       input.defaultValue = input.value;
       const before = typed.get(input.id);
       if (before?.changed) input.value = before.text;
     }
-    if (focused) element.querySelector<HTMLElement>(`#${focused}`)?.focus();
+    // A button that is disabled while something is done loses the focus; it
+    // gets it back, unless the person went somewhere else.
+    if (focused) focusedLast = focused;
+    if (focused || document.activeElement === document.body) {
+      element.querySelector<HTMLElement>(`#${focused || focusedLast || "none"}`)?.focus();
+    }
+    if (!working) focusedLast = "";
   }
 
   return {
     element,
     render(next) {
       if (JSON.stringify(next) === JSON.stringify(model)) return;
-      if (next.others.length > model.others.length) notice = "";
+      if (next.space.others.length > model.space.others.length) notice = "";
       model = next;
       draw();
     },

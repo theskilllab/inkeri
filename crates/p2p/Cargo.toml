@@ -26,6 +26,13 @@ serde = { version = "1", features = ["derive"] }
 blake3 = "1"
 chacha20poly1305 = "0.11"
 
+# Apple's systems have their own; see src/nearby.rs.
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+mdns-sd = "0.22"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+astro-dnssd = "0.3.12"
+
 [[bin]]
 name = "inkeri-p2p"
 path = "src/main.rs"

@@ -25,6 +25,7 @@
 
 pub mod blind;
 pub mod live;
+mod nearby;
 pub mod net;
 pub mod note;
 pub mod pair;

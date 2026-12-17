@@ -18,7 +18,7 @@ version="{\"bundle\":{\"iOS\":{\"bundleVersion\":\"$BUILD_NUMBER\"}}}"
 rm -rf src-tauri/gen/apple
 npm run tauri -- ios init --ci --config "$version"
 icons="$(mktemp -d)"
-npm run tauri -- icon src-tauri/icons/source/ios.svg --ios-color '#0E5259' --output "$icons"
+npm run tauri -- icon src-tauri/icons/source/ios.svg --ios-color '#0b6b6b' --output "$icons"
 cp "$icons"/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
 # Tauri has no setting for a privacy manifest, so it is put into the project.
 cp src-tauri/PrivacyInfo.xcprivacy src-tauri/gen/apple/*_iOS/

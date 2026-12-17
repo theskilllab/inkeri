@@ -28,6 +28,32 @@ through a public relay run by n0, the makers of iroh. A relay sees which devices
 talk, when and how much, but not what. `serve --lan` uses no relay and stays on
 the local network.
 
+A device can use a relay of your own in place of the public ones (Settings → Sync
+and devices). It has to run [`iroh-relay`](https://github.com/n0-computer/iroh),
+and each device is set on its own. Devices still look each other up by key in
+n0's address service.
+
+### On the same network
+
+Paired devices also find each other with multicast DNS (Bonjour), so they sync
+with no internet at all (`nearby.rs`). Pairing itself still needs it.
+
+Everyone on a network can read such an announcement. It therefore carries only a
+name made from the pairing secret, the device and the day: your own devices know
+whose it is, and nobody else can, or can tell that tomorrow's is the same device.
+It does show that something there runs Inkeri, and at which address; a Mac,
+iPhone or iPad adds its own network name, which it announces anyway.
+
+**Work offline** closes every connection, refuses new ones and leaves the relays
+and stops announcing, until you go online again, also over a restart.
+
+## What "Synced" means
+
+While two devices sync a note, each knows which version the other has. The button
+in the top bar says "Synced" only when every device and always-on peer that is
+connected has every note exactly as it is here. It says nothing about a device
+that is not connected (`sync` in `live.rs`, `sync-state.ts` in the app).
+
 A note is found by its name. The name is the access control: a device that knows
 it can read and edit the note, and nothing else is asked. Names of ordinary pages
 are random and too long to guess, and are only sent inside codes or to devices
@@ -56,6 +82,7 @@ Adding a device (`pair.rs`):
 - A journal day's name is made from the pairing secret and the date, so the same
   day written on two devices is one note holding both texts. Journal days cannot
   be shared with other people.
+- Folders made by hand are on the list too, so an empty one is on every device.
 - Deleting a page leaves a deleted entry on the list, so a device that was away
   learns of it.
 
@@ -113,6 +140,8 @@ In `live/` in the app's data folder, or in the folder given with `serve --data`:
 | --- | --- |
 | `device.key` | this device's private key |
 | `space.json` | the pairing secret and known devices |
+| `settings.json` | whether you work offline, and your own relay |
+| `seen.json` | when each of your devices was last connected |
 | `pages.json` | which page of the app is which note |
 | `keepers.json` | what each always-on peer was given and what was fetched |
 | `notes/` | each note with its history |

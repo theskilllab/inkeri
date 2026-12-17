@@ -49,7 +49,7 @@ async function device(options = {}) {
   });
   const store = createMemoryPages(options.seed ?? []);
   const link = webSocketLink(`ws://127.0.0.1:${port}`);
-  const state = { open: null, changes: 0, boundOpen: [], left: [] };
+  const state = { open: null, changes: 0, boundOpen: [], left: [], folders: options.folders ?? [] };
   const space = new SpaceSync(link, store, {
     isOpen: (page) => page === state.open,
     followedVersion: () => undefined,
@@ -61,6 +61,8 @@ async function device(options = {}) {
       state.open = null;
     },
     journalSeed: seedOf,
+    folders: () => state.folders,
+    onFolders: (paths) => (state.folders = paths),
   });
   spaces.add(space);
   return {
@@ -170,6 +172,28 @@ test("pages made, saved and renamed after pairing travel without sharing each", 
     "b's save and rename on a",
   );
   assert.equal(Object.keys(await contents(a.store)).length, 1);
+});
+
+test("folders made by hand are on both devices, and gone from both", async () => {
+  const a = await device({ folders: ["Work", "Work/Old"] });
+  const b = await device({ folders: ["Home"] });
+  await pair(a, b);
+  const both = (...paths) => () => [a, b].every(({ state }) => [...state.folders].sort().join() === paths.join());
+  await until(both("Home", "Work", "Work/Old"), "each to have the other's folders");
+  a.state.folders = ["Home", "Work"];
+  await a.space.setFolders({ "Work/Old": false });
+  await until(both("Home", "Work"), "the folder to go from both");
+  // Reconciling must not bring it back, and it can be made again.
+  await b.space.reconcile();
+  assert.ok(both("Home", "Work")());
+  b.state.folders = [...b.state.folders, "Work/Old"];
+  await b.space.setFolders({ "Work/Old": true });
+  await until(both("Home", "Work", "Work/Old"), "the folder to come back");
+  // A folder the list refuses does not hold back the pages.
+  b.state.folders = [...b.state.folders, "bad\u0007name"];
+  await b.store.createPage("#+TITLE: Still here\n");
+  await b.space.reconcile();
+  await until(async () => "Still here" in (await contents(a.store)), "the page on a");
 });
 
 test("saves on both devices at once are both kept", async () => {

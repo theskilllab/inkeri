@@ -10,5 +10,10 @@
   <false/>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Inkeri connects straight to your other devices when they are on the same network.</string>
+  <!-- What it announces and looks for there: crates/p2p/src/nearby.rs. -->
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_inkeri._udp</string>
+  </array>
 </dict>
 </plist>

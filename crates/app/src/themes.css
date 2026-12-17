@@ -1,0 +1,202 @@
+/* The themes besides light and dark, which are in `styles.css`.
+   Colours from Rosé Pine (rosepinetheme.com) and Catppuccin (catppuccin.com),
+   both MIT, with text darkened or lightened where it was hard to read. */
+
+html[data-palette] {
+  --toast-bg: var(--ink);
+  --toast-ink: var(--bg);
+  --toast-action: var(--bg);
+}
+
+html[data-palette] .toast-action {
+  text-decoration: underline;
+}
+
+html[data-palette="rose-pine"] {
+  color-scheme: dark;
+  --bg: #191724;
+  --surface: #26233a;
+  --side: #1f1d2e;
+  --ink: #e0def4;
+  --ink-2: #bdbad6;
+  --muted: #9d99b8;
+  --line: #403d52;
+  --hover: #2a273f;
+  --accent: #c4a7e7;
+  --accent-ink: #191724;
+  --accent-soft: #2f2a47;
+  --chip: #26233a;
+  --kw-todo-fg: #eb6f92;
+  --kw-todo-bg: #3b2033;
+  --kw-next-fg: #f6c177;
+  --kw-next-bg: #3a2f22;
+  --kw-done-fg: #9ccfd8;
+  --kw-done-bg: #1f3238;
+  --kw-wait-fg: #c4a7e7;
+  --kw-wait-bg: #2f2a47;
+  --late: #eb6f92;
+  --late-bg: #3b2033;
+  --scrim: rgba(10,8,18,.62);
+}
+
+html[data-palette="rose-pine-moon"] {
+  color-scheme: dark;
+  --bg: #232136;
+  --surface: #393552;
+  --side: #2a273f;
+  --ink: #e0def4;
+  --ink-2: #c0bdd9;
+  --muted: #a6a2c1;
+  --line: #44415a;
+  --hover: #393552;
+  --accent: #c4a7e7;
+  --accent-ink: #232136;
+  --accent-soft: #383152;
+  --chip: #393552;
+  --kw-todo-fg: #eb6f92;
+  --kw-todo-bg: #44273d;
+  --kw-next-fg: #f6c177;
+  --kw-next-bg: #433a2e;
+  --kw-done-fg: #9ccfd8;
+  --kw-done-bg: #2a4048;
+  --kw-wait-fg: #c4a7e7;
+  --kw-wait-bg: #383152;
+  --late: #eb6f92;
+  --late-bg: #44273d;
+  --scrim: rgba(12,10,24,.62);
+}
+
+html[data-palette="rose-pine-dawn"] {
+  color-scheme: light;
+  --bg: #faf4ed;
+  --surface: #fffaf3;
+  --side: #f2e9e1;
+  --ink: #575279;
+  --ink-2: #625d80;
+  --muted: #686480;
+  --line: #dfdad9;
+  --hover: #ebe3dc;
+  --accent: #286983;
+  --accent-ink: #fffaf3;
+  --accent-soft: #e3e6e2;
+  --chip: #f2e9e1;
+  --kw-todo-fg: #9f4a64;
+  --kw-todo-bg: #f4dfe0;
+  --kw-next-fg: #8a5a10;
+  --kw-next-bg: #f6e6c8;
+  --kw-done-fg: #1f5f6b;
+  --kw-done-bg: #dcebea;
+  --kw-wait-fg: #6f5a8c;
+  --kw-wait-bg: #ebe3f0;
+  --late: #9f4a64;
+  --late-bg: #f4dfe0;
+  --scrim: rgba(40,32,60,.38);
+}
+
+html[data-palette="catppuccin-latte"] {
+  color-scheme: light;
+  --bg: #eff1f5;
+  --surface: #f7f8fa;
+  --side: #e6e9ef;
+  --ink: #4c4f69;
+  --ink-2: #565972;
+  --muted: #5f6275;
+  --line: #ccd0da;
+  --hover: #dce0e8;
+  --accent: #7f2fe6;
+  --accent-ink: #ffffff;
+  --accent-soft: #e9e3fa;
+  --chip: #dce0e8;
+  --kw-todo-fg: #b80d32;
+  --kw-todo-bg: #f5dce1;
+  --kw-next-fg: #8a5200;
+  --kw-next-bg: #f6e7c9;
+  --kw-done-fg: #29711a;
+  --kw-done-bg: #dcefd6;
+  --kw-wait-fg: #5a43b8;
+  --kw-wait-bg: #e3dcf7;
+  --late: #b80d32;
+  --late-bg: #f5dce1;
+  --scrim: rgba(30,32,48,.38);
+}
+
+html[data-palette="catppuccin-frappe"] {
+  color-scheme: dark;
+  --bg: #303446;
+  --surface: #292c3c;
+  --side: #292c3c;
+  --ink: #c6d0f5;
+  --ink-2: #b5bfe2;
+  --muted: #a5adce;
+  --line: #414559;
+  --hover: #414559;
+  --accent: #ca9ee6;
+  --accent-ink: #232634;
+  --accent-soft: #403d56;
+  --chip: #414559;
+  --kw-todo-fg: #e78284;
+  --kw-todo-bg: #452d3b;
+  --kw-next-fg: #e5c890;
+  --kw-next-bg: #484237;
+  --kw-done-fg: #a6d189;
+  --kw-done-bg: #38473f;
+  --kw-wait-fg: #babbf1;
+  --kw-wait-bg: #3f4163;
+  --late: #e78284;
+  --late-bg: #452d3b;
+  --scrim: rgba(20,22,34,.62);
+}
+
+html[data-palette="catppuccin-macchiato"] {
+  color-scheme: dark;
+  --bg: #24273a;
+  --surface: #1e2030;
+  --side: #1e2030;
+  --ink: #cad3f5;
+  --ink-2: #b8c0e0;
+  --muted: #a5adcb;
+  --line: #363a4f;
+  --hover: #363a4f;
+  --accent: #c6a0f6;
+  --accent-ink: #181926;
+  --accent-soft: #3b3752;
+  --chip: #363a4f;
+  --kw-todo-fg: #ed8796;
+  --kw-todo-bg: #432d3b;
+  --kw-next-fg: #eed49f;
+  --kw-next-bg: #413c34;
+  --kw-done-fg: #a6da95;
+  --kw-done-bg: #2f4339;
+  --kw-wait-fg: #b7bdf8;
+  --kw-wait-bg: #383a5c;
+  --late: #ed8796;
+  --late-bg: #432d3b;
+  --scrim: rgba(14,15,26,.64);
+}
+
+html[data-palette="catppuccin-mocha"] {
+  color-scheme: dark;
+  --bg: #1e1e2e;
+  --surface: #181825;
+  --side: #181825;
+  --ink: #cdd6f4;
+  --ink-2: #bac2de;
+  --muted: #a6adc8;
+  --line: #313244;
+  --hover: #313244;
+  --accent: #cba6f7;
+  --accent-ink: #11111b;
+  --accent-soft: #38334f;
+  --chip: #313244;
+  --kw-todo-fg: #f38ba8;
+  --kw-todo-bg: #44283a;
+  --kw-next-fg: #f9e2af;
+  --kw-next-bg: #433d33;
+  --kw-done-fg: #a6e3a1;
+  --kw-done-bg: #2c4338;
+  --kw-wait-fg: #b4befe;
+  --kw-wait-bg: #373a5e;
+  --late: #f38ba8;
+  --late-bg: #44283a;
+  --scrim: rgba(8,8,16,.66);
+}

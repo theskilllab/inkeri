@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96" role="img" aria-labelledby="t">
+  <title id="t">Inkeri</title>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M48 44V84" stroke="#1a2027" stroke-width="11"/>
+    <path d="M48 7V29M38.47 23.5L57.53 12.5M38.47 12.5L57.53 23.5" stroke="#0b6b6b" stroke-width="6.5"/>
+  </g>
+</svg>

@@ -1,6 +1,7 @@
 // The "Live" button and its panel, which is about the open page: whether it
 // syncs, sharing it with someone else, or joining a page they shared. Adding
-// one's own devices is in Settings (`devices.ts`). The logic is in `main.ts`;
+// one's own devices is in Settings (`devices.ts`), and how syncing is going is in
+// `sync-button.ts`. The logic is in `main.ts`;
 // this file only draws what it is told and reports clicks.
 
 import { create } from "./dom";
@@ -21,8 +22,6 @@ export interface LivePanelModel {
     /** Synced with the person's own devices, not only shared by code. */
     personal: boolean;
   } | null;
-  /** This device is paired with others of the same person. */
-  paired: boolean;
 }
 
 export interface LivePanelActions {
@@ -31,8 +30,6 @@ export interface LivePanelActions {
   onShare(): Promise<void>;
   onJoin(code: string): Promise<void>;
   onStop(): Promise<void>;
-  /** Show the settings where devices are paired. */
-  onDevices(): void;
   /** Copy the open journal day to an ordinary page. */
   onCopyDay(): Promise<void>;
 }
@@ -59,7 +56,6 @@ export function createLivePanel(button: HTMLButtonElement, actions: LivePanelAct
     hasPage: false,
     journal: false,
     share: null,
-    paired: false,
   };
   let working = false;
   let problem = "";
@@ -203,23 +199,12 @@ export function createLivePanel(button: HTMLButtonElement, actions: LivePanelAct
     }
   }
 
-  function drawDevices(): void {
-    const open = create("button", "ghost", model.paired ? "Manage my devices" : "Pair my devices");
-    open.id = "live-devices";
-    open.type = "button";
-    open.addEventListener("click", () => {
-      close();
-      actions.onDevices();
-    });
-    panel.append(create("h3", "live-heading", "My devices"), open);
-  }
-
   function draw(): void {
     const peers = model.share?.peers ?? 0;
     button.dataset.live = model.share ? (model.share.offline ? "offline" : "on") : "off";
     button.title = model.share
-      ? `Synced · ${count(peers, "other device", "other devices")} connected`
-      : "Sync and sharing";
+      ? `Shared · ${count(peers, "other device", "other devices")} connected`
+      : "Share this page";
     if (panel.hidden) return;
     panel.replaceChildren();
     panel.append(create("h2", "live-title", "Sync and sharing"));
@@ -238,7 +223,6 @@ export function createLivePanel(button: HTMLButtonElement, actions: LivePanelAct
         create("h3", "live-heading", "Join a page"),
         codeForm("live-join", "Paste a share code", "Join", "Joining…", actions.onJoin),
       );
-      drawDevices();
     }
     if (problem) {
       const error = create("p", "live-error", problem);

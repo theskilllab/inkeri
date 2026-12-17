@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 0 288 96" width="288" height="96" role="img" aria-labelledby="t">
+  <title id="t">Inkeri</title>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M48 44V84" stroke="#e5e9ed" stroke-width="11"/>
+  <path d="M48 7V29M38.47 23.5L57.53 12.5M38.47 12.5L57.53 23.5" stroke="#5fcfc4" stroke-width="6.5"/>
+  <g stroke="#e5e9ed" stroke-width="11">
+    <path d="M76 84V44M76 60C76 49 83 44 91 44C99 44 104 50 104 60V84"/>
+    <path d="M130 84V22M152 46L131 67M139 61L154 84"/>
+    <path d="M179 64H219A20 20 0 1 0 213.14 78.14"/>
+    <path d="M246 84V44M246 62C246 51 253 45 264 45"/>
+    <path d="M291 84V44"/>
+  </g>
+  <circle cx="291" cy="20" r="8" fill="#e5e9ed"/>
+  </g>
+</svg>

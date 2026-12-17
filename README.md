@@ -1,4 +1,9 @@
-# Inkeri
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/inkeri-wordmark-dark.svg">
+    <img src="docs/brand/inkeri-wordmark.svg" alt="Inkeri" height="56">
+  </picture>
+</h1>
 
 Inkeri is a notes app for [org-mode](https://orgmode.org) files. You edit
 formatted text; underneath, every note is one plain org file you can view at any
@@ -63,7 +68,7 @@ at `http://127.0.0.1:1420/?live=4456`.
 Devices talk to each other directly using [iroh](https://iroh.computer) and
 merge edits with [Automerge](https://automerge.org).
 
-- **My devices,** under Settings → Devices. One device shows a QR code, and the
+- **My devices,** under Settings → Sync and devices. One device shows a QR code, and the
   other scans or pastes it. Both show the same number, and you confirm on the
   first one. The code works once, for five minutes. From then on every page and
   journal day syncs both ways, new pages included. Journal days match by date; a
@@ -76,9 +81,8 @@ merge edits with [Automerge](https://automerge.org).
 
 By default a device is found through the public relays run by n0, the makers of
 iroh. They pass on encrypted traffic when two devices can't connect directly.
-`serve --lan` uses no relay and works on the local network only; there, a
-restarted service gets a new address unless you fix one with `--udp-port`, so
-paired devices that both restart have to be paired again.
+Devices on the same network also find each other without the internet.
+`serve --lan` uses no relay and works on the local network only.
 
 ### Host an always-on peer
 
@@ -93,7 +97,7 @@ docker compose up -d
 docker compose logs                                         # prints the peer's code
 ```
 
-Enter the code it prints under **Always-on peer** in Settings → Devices on one
+Enter the code it prints under **Always-on peer** in Settings → Sync and devices on one
 paired device. The others learn of it by themselves. Anyone who has that code can store
 notes on the peer, so treat it like a password for the peer's disk; it gives no
 access to anyone's notes.

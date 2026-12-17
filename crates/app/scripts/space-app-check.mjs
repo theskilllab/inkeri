@@ -130,8 +130,8 @@ const openDevices = async (page) => {
     // On a phone the settings button is on another screen.
     if (page.viewportSize().width > 500) await page.click("#settings-button");
     else {
-      await openPanel(page);
-      await page.click("#live-devices");
+      await page.click("#sync-button");
+      await page.click("#sync-settings");
     }
   }
   // A phone goes straight to the section.
@@ -208,8 +208,19 @@ try {
   check("a journal day offers a copy instead", (await a.locator("#live-copy-day").count()) === 1);
 
   check("the Live panel has no pairing code", (await a.locator("#live-panel input").count()) === 1);
-  await a.click("#live-devices");
-  check("it leads to the device settings", (await a.locator(".settings-title").innerText()) === "Devices");
+  await closePanel(a);
+  const syncLabel = (page) => page.locator("#sync-button").innerText();
+  const syncSays = (page, label) =>
+    page.waitForFunction((wanted) => document.querySelector("#sync-button").innerText.trim() === wanted, label, { timeout: 15_000 });
+  check("a device on its own says where notes are saved", (await syncLabel(a)) === "Saved here", await syncLabel(a));
+  await a.click("#sync-button");
+  check("and offers only to pair it", (await a.locator("#sync-panel button").allInnerTexts()).join() === "Pair a device");
+  check("the focus goes into what opened", await a.locator("#sync-settings").evaluate((node) => node === document.activeElement));
+  await a.keyboard.press("Escape");
+  check("Escape closes it and returns the focus", (await a.locator("#sync-panel").isHidden()) && (await a.locator("#sync-button").evaluate((node) => node === document.activeElement)));
+  await a.click("#sync-button");
+  await a.click("#sync-settings");
+  check("it leads to the device settings", (await a.locator(".settings-title").innerText()) === "Sync and devices");
   await closeSettings(a);
 
   // Pair: A shows a code, B enters it, A confirms.
@@ -229,6 +240,12 @@ try {
   await a.waitForSelector(".odoc-h:has-text('Evening on B')");
   check("the other device's entry is a formatted heading", true);
   check("the journal is marked as synced", (await a.locator("#toggle-live").getAttribute("data-live")) === "on");
+
+  const marked = await a.locator(".week-dot").first().evaluate((dot) => {
+    const [mark, cell] = [dot, dot.parentElement].map((node) => node.getBoundingClientRect());
+    return mark.left > cell.left && mark.right < cell.right && mark.top > cell.top && mark.bottom < cell.bottom;
+  });
+  check("a day with an entry has its mark inside it", marked);
 
   // Typing in the journal travels live.
   await typeAtEnd(a, "\n* Later on A");
@@ -262,6 +279,45 @@ try {
   await waitSource(b, "- [ ] from A");
   await a.waitForTimeout(400);
   check("the page is edited live from both", (await sourceOf(a)) === (await sourceOf(b)), JSON.stringify(await sourceOf(b)));
+
+  // The button says how syncing goes, and can stop it.
+  await syncSays(a, "Synced");
+  await syncSays(b, "Synced");
+  check("both devices say they are synced", true);
+  await a.click("#sync-button");
+  await picture(a, "sync-panel");
+  check("the panel lists both devices", (await a.locator("#sync-panel .sync-row-state").allInnerTexts()).slice(0, 2).join() === "This device,Connected", (await a.locator("#sync-panel .sync-row-state").allInnerTexts()).join());
+  await a.click("#sync-offline");
+  await syncSays(a, "Offline · saved here");
+  await syncSays(b, "Saved here");
+  check("working offline shows on both", (await a.locator("#sync-offline").innerText()) === "Go online");
+  check("the button keeps the focus", await a.locator("#sync-offline").evaluate((node) => node === document.activeElement));
+  await picture(a, "sync-offline");
+  await a.keyboard.press("Escape");
+  await typeAtEnd(a, "\n- [ ] while offline");
+  await waitSource(a, "- [ ] while offline");
+  await b.waitForTimeout(4000);
+  check("nothing is sent meanwhile", !(await sourceOf(b)).includes("while offline"));
+  await openDevices(a);
+  await picture(a, "sync-settings-offline");
+  check("the settings offer to go online, and no pairing", (await a.locator("#devices-offline").innerText()) === "Go online" && (await a.locator("#devices-offer").count()) === 0);
+  await a.click("#devices-offline");
+  await a.waitForFunction(() => document.querySelector("#devices-offline")?.textContent === "Work offline");
+  await picture(a, "sync-settings");
+  await a.fill("#devices-relay", "not a relay");
+  await a.click("#devices-relay-send");
+  check("an address that is none is refused", (await a.locator(".devices .settings-error").innerText()) === "that is not a relay address; it looks like relay.example.com", await a.locator(".devices .settings-error").innerText());
+  await a.fill("#devices-relay", "relay.example.com");
+  await a.click("#devices-relay-send");
+  await a.waitForFunction(() => document.querySelector("#devices-relay-state").textContent === "relay.example.com · Not connected");
+  await a.fill("#devices-relay", "");
+  await a.click("#devices-relay-send");
+  await a.waitForFunction(() => document.querySelector("#devices-relay-state").textContent === "Public relays · Not connected");
+  check("one's own relay can be set and unset", true);
+  await closeSettings(a);
+  await waitSource(b, "- [ ] while offline", 15_000);
+  await syncSays(a, "Synced");
+  check("going online sends what was written", true);
 
   // An ordinary page can still be shared with someone else by code.
   await openPanel(a);
@@ -433,6 +489,15 @@ try {
   await closePanel(f);
   await pair(e, f, "phone");
   check("a phone can be paired", true);
+  await openDevices(f);
+  const lefts = await f.locator(".devices .settings-row").evaluateAll((rows) =>
+    rows.map((row) => {
+      const left = row.getBoundingClientRect().left;
+      return [...row.children].every((part) => Math.abs((part.firstElementChild ?? part).getBoundingClientRect().left - left) < 1);
+    }));
+  check("the settings line up on a phone", lefts.length > 3 && lefts.every(Boolean), lefts.join());
+  await picture(f, "phone-devices");
+  await closeSettings(f);
   await f.setViewportSize(wide);
   await f.click("#toggle-source");
   await typeAtEnd(e, "\n* First on E");

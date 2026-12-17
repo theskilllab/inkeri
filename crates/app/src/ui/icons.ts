@@ -53,6 +53,18 @@ const PATHS = {
     '<path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/>',
   folder:
     '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  folderplus:
+    '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.5v5M9.5 13h5"/>',
+  cloudcheck:
+    '<path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 11.2 3.5 3.5 0 0 0 7 18z"/><path d="m9.5 13.5 2 2 3.5-3.5"/>',
+  cloudoff:
+    '<path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 11.2 3.5 3.5 0 0 0 7 18z"/><path d="M4 4l16 16"/>',
+  refresh:
+    '<path d="M20 11a8 8 0 0 0-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15M20 20v-5h-5"/>',
+  alert:
+    '<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16.5v.01"/>',
+  pencil:
+    '<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17z"/>',
   tree:
     '<path d="M4 5h6M8 12h12M8 18h12M6 5v13M6 12h2M6 18h2"/>',
   net:

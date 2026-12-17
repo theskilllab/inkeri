@@ -1,3 +1,5 @@
+import { isTheme, THEMES, type ThemeMode } from "./themes";
+
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
 /** iPad and iPhone. An iPad calls itself a Mac, but no Mac has a touch screen. */
@@ -6,7 +8,6 @@ export const isIos =
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 export const isMac = !isIos && /^Mac/.test(navigator.platform);
 
-export type ThemeMode = "system" | "light" | "dark";
 export type TextSize = "small" | "default" | "large";
 export type SidebarSection = "pages" | "agenda" | "journal";
 export type PaneId = "none" | "source" | "map" | "network";
@@ -25,6 +26,8 @@ export interface UiState {
   selectedFolder: string | null;
   openFolders: string[];
   openFoldersInitialised: boolean;
+  /** Folders made by hand: they exist without a page in them. */
+  folders: string[];
   pageHistory: string[];
   historyIndex: number;
 }
@@ -44,6 +47,7 @@ interface RawUiState {
   selectedFolder?: string | null;
   openFolders?: string[];
   openFoldersInitialised?: boolean;
+  folders?: string[];
   pageHistory?: string[];
   historyIndex?: number;
 }
@@ -71,6 +75,7 @@ export function defaultUiState(): UiState {
     selectedFolder: null,
     openFolders: [],
     openFoldersInitialised: false,
+    folders: [],
     pageHistory: [],
     historyIndex: -1,
   };
@@ -97,10 +102,7 @@ function normalise(raw: RawUiState): UiState {
       raw.pane === "none"
         ? raw.pane
         : fallback.pane,
-    theme:
-      raw.theme === "light" || raw.theme === "dark" || raw.theme === "system"
-        ? raw.theme
-        : fallback.theme,
+    theme: isTheme(raw.theme) ? raw.theme : fallback.theme,
     textSize:
       raw.textSize === "small" ||
       raw.textSize === "default" ||
@@ -115,6 +117,9 @@ function normalise(raw: RawUiState): UiState {
       ? raw.openFolders.filter((folder): folder is string => typeof folder === "string")
       : [],
     openFoldersInitialised: raw.openFoldersInitialised ?? false,
+    folders: Array.isArray(raw.folders)
+      ? raw.folders.filter((folder): folder is string => typeof folder === "string")
+      : [],
     pageHistory: Array.isArray(raw.pageHistory)
       ? raw.pageHistory.filter((pageId): pageId is string => typeof pageId === "string")
       : [],
@@ -152,17 +157,17 @@ export async function saveUiState(state: UiState): Promise<void> {
 }
 
 export function resolvedTheme(mode: ThemeMode): "light" | "dark" {
-  if (mode === "system") {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
-  }
-  return mode;
+  return (
+    THEMES.find((theme) => theme.id === mode)?.scheme ??
+    (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+  );
 }
 
 export function applyAppearance(state: UiState): void {
   const root = document.documentElement;
   root.dataset.theme = resolvedTheme(state.theme);
+  if (["system", "light", "dark"].includes(state.theme)) delete root.dataset.palette;
+  else root.dataset.palette = state.theme;
   root.dataset.textSize = state.textSize;
   root.dataset.showMetadata = state.showMetadata ? "true" : "false";
 }

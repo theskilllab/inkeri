@@ -70,6 +70,7 @@ async fn hub(app: &tauri::AppHandle) -> Result<Hub, String> {
             let hub = Hub::start(directory(app)?, Reach::Internet)
                 .await
                 .map_err(|error| error.to_string())?;
+            hub.look_nearby();
             let mut events = hub.events();
             let window = app.clone();
             tauri::async_runtime::spawn(async move {
