@@ -2246,8 +2246,7 @@ mod tests {
         )
         .await;
         settle(&[(&a, "mine")], "* One\nbody\n* Two from b\n").await;
-        let event = events.recv().await.unwrap();
-        assert_eq!(event["event"], "changed");
+        let event = next_change(&mut events).await;
         assert_eq!(event["page"], "mine");
 
         // a's editor has not shown that yet and types into its older text.
@@ -2299,6 +2298,21 @@ mod tests {
         b.shutdown().await;
     }
 
+    /// The next "changed" event. Others, such as how far syncing got, may
+    /// come at any time.
+    async fn next_change(events: &mut broadcast::Receiver<Value>) -> Value {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if event["event"] == "changed" {
+                    return event;
+                }
+            }
+        })
+        .await
+        .expect("a change is announced")
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn every_change_in_a_burst_is_announced() {
         let a = Hub::start(scratch("a"), Reach::Direct).await.unwrap();
@@ -2320,11 +2334,7 @@ mod tests {
             )
             .await;
             version = edit["version"].clone();
-            let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
-                .await
-                .expect("each edit is announced")
-                .unwrap();
-            assert_eq!(event["event"], "changed");
+            let event = next_change(&mut events).await;
             assert_eq!(event["version"], version);
         }
         a.shutdown().await;
