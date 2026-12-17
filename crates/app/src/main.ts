@@ -9,7 +9,7 @@ import { joinDraft } from "./journal-draft";
 import { exportEverything, exportPage, todayIso } from "./export";
 import { weekdayShort } from "./dates";
 import { setPageFolder } from "./folder";
-import { LIVE_DEFAULT_PORT, LiveNote, startPort, tauriLink, webSocketLink } from "./live";
+import { LIVE_DEFAULT_PORT, LiveNote, spliceBetween, startPort, tauriLink, webSocketLink } from "./live";
 import type { LiveLink, LiveResponse } from "./live";
 import { createDevicesPanel } from "./ui/devices";
 import { scanCode } from "./scan";
@@ -17,6 +17,9 @@ import { createLivePanel, type LivePanel } from "./ui/live";
 import { SpaceSync, UNPAIRED, type Bound } from "./space";
 import type { SaveState } from "./sync-state";
 import { createSyncButton, type SyncButton } from "./ui/sync-button";
+import { followWheel } from "./ui/wheel";
+import { createVisitorsButton, visitorDots, type VisitorsButton } from "./ui/visitors";
+import { EDITING_MS, HereTeller, colourOf, shortName, type Here, type Visitors } from "./here";
 import { applyImport, previewImport } from "./import";
 import type { AgendaItem, PageDoc, PagesApi, PageSummary } from "./pages";
 import type { Diagnostic, OrgDocument } from "./types";
@@ -140,6 +143,12 @@ let liveShare: { code: string; peers: number; offline: boolean; personal: boolea
 let space: SpaceSync | null = null;
 let liveAvailable = true;
 let syncButton: SyncButton | null = null;
+// Who else is on which page, and telling them what is open here.
+let visitorsButton: VisitorsButton | null = null;
+let visitors: Visitors = {};
+let hereTeller: HereTeller | null = null;
+let typedAt = 0;
+let typingTimer = 0;
 let livePanel: LivePanel | null = null;
 const devicesPanel = createDevicesPanel({
   onOpen: async () => {
@@ -157,6 +166,11 @@ const devicesPanel = createDevicesPanel({
   onSyncNow: async () => (await reachSpace()).syncNow(),
   onOffline: async (offline) => (await reachSpace()).setOffline(offline),
   onRelay: async (address) => (await reachSpace()).setRelay(address),
+  onPerson: async (name) => {
+    await (await reachSpace()).introduce(name);
+    // Those who are on the page now see it too.
+    hereTeller?.again();
+  },
   onPeerAdd: async (code) => void (await (await reachSpace()).addPeer(code)),
   scan: isTauri && isIos ? scanCode : null,
 });
@@ -1058,6 +1072,7 @@ function mountPageEditor(): void {
     pageEditor.setText(source);
     // A change that did not come from typing (the source panel, a
     // schedule) is still an edit to a shared page.
+    noteTyping();
     liveNote?.touch();
     return;
   }
@@ -1085,6 +1100,13 @@ function mountPageEditor(): void {
     selectionActions(pageEditor),
   );
   pageEditor.editor.on("transaction", renderFormatState);
+  pageEditor.editor.on("selectionUpdate", () => {
+    // Moving about while editing is part of it; reading with the caret is not.
+    if (Date.now() - typedAt < EDITING_MS) noteTyping();
+    hereTeller?.poke();
+  });
+  pageEditor.editor.on("focus", () => hereTeller?.poke());
+  pageEditor.editor.on("blur", () => hereTeller?.poke());
   activeHeading = null;
   void attachLive();
 }
@@ -1126,9 +1148,14 @@ function knownLiveLink(): LiveLink | null {
 
 function useLiveLink(link: LiveLink): void {
   live = link;
+  hereTeller = new HereTeller(link, whatIsOpen);
+  void askVisitors();
   link.onEvent((event) => {
-    if (event.event === "peers" && event.page === liveNote?.page && liveShare) {
+    if (event.event === "here") setVisitors((event.pages as Visitors | undefined) ?? {});
+    else if (event.event === "closed") setVisitors({});
+    else if (event.event === "peers" && event.page === liveNote?.page && liveShare) {
       liveShare = { ...liveShare, peers: event.peers ?? 0 };
+      hereTeller?.poke();
       renderLive();
     } else if (event.event === "pair-ask" && event.device) {
       devicesPanel.asked({
@@ -1256,7 +1283,67 @@ function detachLive(): void {
   if (liveNote && pageEditor) void liveNote.finish(pageEditor.getText());
   liveNote = null;
   liveShare = null;
+  typedAt = 0;
+  hereTeller?.poke();
   renderLive();
+  renderVisitors();
+}
+
+/** What this device tells the others about itself; see `HereTeller`. */
+function whatIsOpen(): Here | null | undefined {
+  // With nobody connected there is nobody to tell.
+  if (!liveNote || !pageEditor || document.hidden || !liveShare?.peers) return null;
+  const version = liveNote.versionOf(pageEditor.getText());
+  // Told when what was typed has been sent.
+  if (version === null) return undefined;
+  const editing = Date.now() - typedAt < EDITING_MS;
+  const at = editing && pageEditor.editor.isFocused ? pageEditor.caretOffset() : null;
+  return { page: liveNote.page, version, at, editing };
+}
+
+/** The person typed: others see that for a while. */
+function noteTyping(): void {
+  typedAt = Date.now();
+  window.clearTimeout(typingTimer);
+  typingTimer = window.setTimeout(() => hereTeller?.poke(), EDITING_MS + 50);
+}
+
+async function askVisitors(): Promise<void> {
+  try {
+    const answer = await live?.request({ op: "visitors" });
+    if (answer?.ok) setVisitors((answer.pages as Visitors | undefined) ?? {});
+  } catch {
+    // The hub is away, and so is everyone it knew of.
+  }
+}
+
+function setVisitors(next: Visitors): void {
+  // Carets move all the time; the page list only shows who is where.
+  const who = (all: Visitors) =>
+    JSON.stringify(Object.entries(all).map(([page, { visitors }]) =>
+      [page, visitors.map(({ device, name, editing }) => [device, name, editing])]));
+  const changed = who(next) !== who(visitors);
+  visitors = next;
+  if (changed && !naming) renderPages();
+  renderVisitors();
+}
+
+function renderVisitors(): void {
+  visitorsButton?.render((liveNote && visitors[liveNote.page]?.visitors) || []);
+  drawCarets();
+}
+
+/** Draws where others type, once the text here is the one it was told for. */
+function drawCarets(): void {
+  if (!pageEditor) return;
+  const there = liveNote ? visitors[liveNote.page] : undefined;
+  const carets = (there?.visitors ?? []).flatMap((visitor) =>
+    visitor.editing && visitor.at !== null
+      ? [{ id: visitor.device, name: shortName(visitor), colour: colourOf(visitor.device), at: visitor.at }]
+      : [],
+  );
+  if (carets.length > 0 && liveNote?.versionOf(pageEditor.getText()) !== there?.version) return;
+  pageEditor.setVisitors(carets);
 }
 
 /** Shows text that includes other devices' edits. */
@@ -1264,6 +1351,8 @@ function applyLiveText(text: string): void {
   if (!pageEditor || text === source) return;
   source = text;
   pageEditor.setText(text);
+  // At once: the next letter may be typed in the panel.
+  showInSourcePanel();
   schedulePaneSync("editor");
   if (activePageId || journalDraft) scheduleAutosave();
 }
@@ -1304,7 +1393,12 @@ function followLive(
         if (liveShare && liveShare.offline !== offline) {
           liveShare = { ...liveShare, offline };
           renderLive();
+          if (!offline) void askVisitors();
         }
+      },
+      onSettled: () => {
+        hereTeller?.poke();
+        drawCarets();
       },
     },
     agreed ?? { text, version: String(opened.version ?? "") },
@@ -1312,6 +1406,8 @@ function followLive(
   if (agreed) liveNote.refresh();
   else applyLiveText(text);
   renderLive();
+  renderVisitors();
+  hereTeller?.poke();
 }
 
 /**
@@ -1393,6 +1489,8 @@ async function stopLivePage(): Promise<void> {
   liveNote = null;
   liveShare = null;
   renderLive();
+  hereTeller?.poke();
+  renderVisitors();
 }
 
 /** Makes this device ready for another of the person's devices to pair. */
@@ -1445,6 +1543,7 @@ async function copyJournalDayToPage(): Promise<void> {
 function onPageEdited(next: string): void {
   if (next === source) return;
   source = next;
+  noteTyping();
   liveNote?.touch();
   // The sidebar, file map and source panel catch up after a short pause.
   schedulePaneSync("editor");
@@ -1525,10 +1624,31 @@ function refresh(): void {
   renderBreadcrumb();
 }
 
-function renderSource(): void {
-  if (document.activeElement !== canonical && canonical.value !== source) {
+/**
+ * Puts the page's text in the source panel, also while it is being used: text
+ * typed there is taken as the whole page, so what another device added must
+ * be in it by then. Only what was just typed and not taken yet stays.
+ */
+function showInSourcePanel(): void {
+  if (sourcePending || canonical.value === source) return;
+  if (document.activeElement !== canonical) {
     canonical.value = source;
+    return;
   }
+  const { selectionStart, selectionEnd, selectionDirection, scrollTop } = canonical;
+  const change = spliceBetween(canonical.value, source);
+  canonical.value = source;
+  const moved = (at: number) => {
+    if (!change || at <= change.start) return at;
+    const end = change.start + change.delete;
+    return at >= end ? at - change.delete + change.insert.length : change.start + change.insert.length;
+  };
+  canonical.setSelectionRange(moved(selectionStart), moved(selectionEnd), selectionDirection);
+  canonical.scrollTop = scrollTop;
+}
+
+function renderSource(): void {
+  showInSourcePanel();
   updateSourceMeta();
   renderDiagnostics(model.diagnostics);
 }
@@ -1626,7 +1746,11 @@ function renderFormatState(): void {
     const on =
       format === "properties"
         ? ui.showMetadata
-        : (pageEditor?.hasStyle(format as TextStyle) ?? false);
+        : format === "checkbox"
+          ? (pageEditor?.inCheckboxes() ?? false)
+          : format === "block"
+            ? (pageEditor?.inBlock() ?? false)
+            : (pageEditor?.hasStyle(format as TextStyle) ?? false);
     button.setAttribute("aria-pressed", on ? "true" : "false");
   }
 }
@@ -1652,6 +1776,12 @@ async function runFormat(format: string): Promise<void> {
       break;
     case "status":
       if (!pageEditor.cycleStatus()) showToast("Put the cursor in a heading first.");
+      break;
+    case "checkbox":
+      if (!pageEditor.toggleCheckboxes()) showToast("Only lines of text can have a checkbox.");
+      break;
+    case "block":
+      pageEditor.toggleBlock();
       break;
     case "schedule":
       if (!pageEditor.scheduleHeading()) showToast("Put the cursor in a heading first.");
@@ -1984,6 +2114,7 @@ function renderPages(): void {
         void openPage(noteId);
       },
       onMenu: openPageMenu,
+      visitors: (noteId) => visitorDots(visitors[noteId]?.visitors ?? []),
     });
   }
   renderBreadcrumb();
@@ -2334,6 +2465,7 @@ function bindShell(): void {
     onStop: stopLivePage,
     onCopyDay: copyJournalDayToPage,
   });
+  visitorsButton = createVisitorsButton(element<HTMLButtonElement>("visitors-button"));
   syncButton = createSyncButton(element<HTMLButtonElement>("sync-button"), {
     onOpen: () => void space?.reconcile(),
     onSyncNow: async () => (await reachSpace()).syncNow(),
@@ -2473,7 +2605,8 @@ function bindShell(): void {
     if (button) void runFormat(button.dataset.format ?? "");
   });
   renderFormatState();
-  element("add-line").addEventListener("click", () => pageEditor?.addLine());
+  // The empty space under the text belongs to the page.
+  element("below-page").addEventListener("click", () => pageEditor?.writeAtEnd());
   editorHost.addEventListener("input", () => {
     if (activePageId || journalDraft) scheduleAutosave();
     else setSaveState("dirty");
@@ -2561,6 +2694,7 @@ function bindShell(): void {
   });
 
   // WebKit on iOS only marks what is touched as `:active` when someone listens.
+  if (isIos) followWheel();
   if (isIos) document.addEventListener("touchstart", () => undefined, { passive: true });
 
   followVisibleArea(() => {
@@ -2579,6 +2713,7 @@ function bindShell(): void {
   };
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") keepEdits();
+    hereTeller?.now();
   });
   window.addEventListener("pagehide", keepEdits);
 }

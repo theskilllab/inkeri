@@ -34,6 +34,8 @@ export interface DevicesActions {
   onJoin(code: string, onNumber: (number: string) => void): Promise<void>;
   onLeave(): Promise<void>;
   onRename(name: string): Promise<void>;
+  /** What other people see; empty for no name. */
+  onPerson(name: string): Promise<void>;
   onSyncNow(): Promise<void>;
   onOffline(offline: boolean): Promise<void>;
   /** An empty address is for the public relays. */
@@ -318,6 +320,19 @@ export function createDevicesPanel(actions: DevicesActions): DevicesPanel {
     block("My devices", ...rows);
   }
 
+  function drawPerson(): void {
+    const name = field("devices-person", "Your name", "Save", model.space.person ?? "", (text) =>
+      void run(async () => {
+        await actions.onPerson(text);
+        notice = text ? `Other people now see “${text}”.` : "Other people now see no name.";
+      }), true);
+    name.querySelector("input")!.autocapitalize = "words";
+    block(
+      "Other people",
+      row("Your name", "Shown to people on a page you share with them, next to where you type.", name),
+    );
+  }
+
   function drawStatus(): void {
     const { offline } = model.space.sync;
     block(
@@ -413,6 +428,7 @@ export function createDevicesPanel(actions: DevicesActions): DevicesPanel {
     }
     if (!model.space.sync.offline) drawAdd();
     if (paired && !model.space.sync.offline) drawPeer();
+    drawPerson();
     drawRelay();
     for (const input of element.querySelectorAll<HTMLInputElement>("input:not([readonly])")) {
       input.defaultValue = input.value;

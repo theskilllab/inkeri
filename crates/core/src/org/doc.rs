@@ -1189,6 +1189,30 @@ fn common(
     (prefix, suffix)
 }
 
+/// The caret at a byte position in the text `view` was parsed from.
+pub fn caret_at(view: &DocView, source: &str, position: usize) -> Caret {
+    let index = view
+        .spans
+        .iter()
+        .position(|(_, end)| position <= *end)
+        .unwrap_or(view.nodes.len() - 1);
+    let (start, end) = view.spans[index];
+    let column = position.saturating_sub(start);
+    (
+        index,
+        node_offset(&view.nodes[index], &source[start..end], column),
+    )
+}
+
+/// The other way around: the byte position of a caret. `None` when there is
+/// no such node.
+pub fn caret_position(view: &DocView, caret: Caret, keywords: &TodoKeywords) -> Option<usize> {
+    let (index, offset) = caret;
+    let (start, end) = *view.spans.get(index)?;
+    let (_, columns) = render_node(view.nodes.get(index)?, keywords, &[offset]);
+    Some((start + columns.first()?).min(end))
+}
+
 /// Applies an editor change. `old_source` is the text the editor last agreed
 /// on; of its nodes the first `keep_prefix` and last `keep_suffix` are
 /// untouched and `window` replaces whatever lay between. `carets` are
@@ -1245,7 +1269,8 @@ pub fn apply_window(
         let to = old.spans[count - 1].1;
         push(&mut source, &old_source[from..to]);
     }
-    if old.eol {
+    // An empty last line is only one with a line break of its own behind it.
+    if old.eol || source.ends_with('\n') {
         source.push('\n');
     }
 
@@ -1254,20 +1279,7 @@ pub fn apply_window(
 
     let mapped = positions
         .iter()
-        .map(|position| {
-            let position = (*position)?;
-            let index = new
-                .spans
-                .iter()
-                .position(|(_, end)| position <= *end)
-                .unwrap_or(new.nodes.len() - 1);
-            let (start, end) = new.spans[index];
-            let column = position.saturating_sub(start);
-            Some((
-                index,
-                node_offset(&new.nodes[index], &source[start..end], column),
-            ))
-        })
+        .map(|position| Some(caret_at(&new, &source, (*position)?)))
         .collect();
 
     Ok(Change {

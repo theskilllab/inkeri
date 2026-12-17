@@ -26,6 +26,8 @@ export interface LiveEvent {
   number?: string;
   /** How syncing is going; see `SyncInfo` in `space.ts`. */
   sync?: unknown;
+  /** Who is on which page; see `Visitors` in `here.ts`. */
+  pages?: unknown;
   ok?: boolean;
   error?: string;
 }
@@ -227,6 +229,8 @@ export interface LiveHost {
   /** True while showing other text must wait (the user is mid-composition). */
   busy?(): boolean;
   onState?(state: LiveState): void;
+  /** Nothing is on its way any more, for now. */
+  onSettled?(): void;
 }
 
 const RETRY_MS = 1500;
@@ -324,6 +328,7 @@ export class LiveNote {
     this.running = true;
     this.idle = this.run().finally(() => {
       this.running = false;
+      if (!this.closed) this.host.onSettled?.();
     });
     return this.idle;
   }

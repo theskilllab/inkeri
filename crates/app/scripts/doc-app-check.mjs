@@ -158,6 +158,64 @@ try {
 
   if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT });
 
+  // On an iPad the system is let to break lines. A heading it broke had two
+  // texts side by side, and the caret went to the right one. Only WebKit is
+  // taken for an iPad; elsewhere this checks Enter alone.
+  const ipad = await browser.newContext({
+    viewport: { width: 1100, height: 800 },
+    userAgent:
+      "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+  });
+  const tablet = await ipad.newPage();
+  tablet.on("pageerror", (error) => errors.push(`iPad: ${error}`));
+  await tablet.goto(`${base}/index.html`);
+  await tablet.waitForSelector("#editor .odoc");
+  await tablet.click("#new-page");
+  await tablet.waitForFunction(() => document.querySelector(".odoc").innerText.includes("Untitled"));
+  await tablet.click("#below-page");
+  const lines = () => tablet.evaluate(() => ({
+    texts: [...document.querySelectorAll(".odoc-h, .odoc-li")].map((line) => line.querySelectorAll(".odoc-h-text, .odoc-li-text").length),
+    caret: [...document.querySelectorAll(".odoc > *")].indexOf(getSelection().anchorNode?.parentElement?.closest(".odoc > *") ?? getSelection().anchorNode),
+    count: document.querySelectorAll(".odoc > *").length,
+  }));
+  const enters = [];
+  for (const text of ["* Heading", "- [ ] one"]) {
+    await tablet.keyboard.type(text);
+    await tablet.keyboard.press("Enter");
+    const now = await lines();
+    await tablet.waitForTimeout(300);
+    const later = await lines();
+    enters.push(now, later);
+  }
+  check(
+    "Enter on an iPad makes one line, at once",
+    enters.every(({ texts, caret, count }) => texts.every((parts) => parts === 1) && caret === count - 1) &&
+      enters[0].count === enters[1].count && enters[2].count === enters[3].count,
+    JSON.stringify(enters),
+  );
+
+  // A mouse on an iPad: the wheel is told to the page but may move nothing.
+  await tablet.keyboard.press("Enter");
+  for (let line = 0; line < 60; line += 1) await tablet.keyboard.press("Enter");
+  const at = () => tablet.evaluate(() => document.querySelector("#editor-region").scrollTop);
+  const turn = (by) => tablet.evaluate((deltaY) => {
+    document.querySelector(".odoc").dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }));
+  }, by);
+  await tablet.evaluate(() => { document.querySelector("#editor-region").scrollTop = 200; });
+  await tablet.waitForTimeout(400);
+  for (const by of [50, 50, 50]) await turn(by);
+  await tablet.waitForTimeout(150);
+  await turn(50);
+  await tablet.waitForTimeout(350);
+  const turned = await at();
+  check("a wheel that moves nothing scrolls the page on an iPad", turned === 400, String(turned));
+  await tablet.mouse.move(700, 500);
+  await tablet.mouse.wheel(0, -100);
+  await tablet.waitForTimeout(500);
+  const wheeled = await at();
+  check("and one that does is not doubled", wheeled === 300, String(wheeled));
+  await ipad.close();
+
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (error) {
   failed += 1;

@@ -17,19 +17,21 @@
 //! | `doc_parse` | `source` | `nodes`, `eol` |
 //! | `doc_edit` | `source`, `keep_prefix`, `keep_suffix`, `nodes`, `carets` | `source`, `prefix`, `suffix`, `nodes`, `carets` |
 //! | `doc_diff` | `source`, `next` | `prefix`, `suffix`, `nodes` |
+//! | `doc_places` | `source`, `offsets`, `carets` | `carets` at the offsets, and `offsets` of the carets |
 //!
 //! A timestamp in a line's text is a node of its own, `stamp`. Its `src` is
 //! the text as written; the rest of its attributes say what to show and are
 //! not read back.
 //!
 //! Caret offsets are UTF-16 code units into a node's content, where a `stamp`
-//! counts as one: what the editor counts in.
+//! counts as one: what the editor counts in. Offsets into the source are UTF-16
+//! code units as well.
 
 use serde_json::{Map, Value, json};
 
 use crate::org::{
     Atom, Caret, DocNode, RawRole, Run, Timestamp, TimestampEnd, TimestampKind, TodoKeywords,
-    apply_window, diff_docs, parse_doc, scan_timestamps,
+    apply_window, caret_at, caret_position, diff_docs, parse_doc, scan_timestamps,
 };
 
 const MARK_NAMES: [&str; 4] = ["bold", "italic", "underline", "strike"];
@@ -113,6 +115,34 @@ pub(crate) fn handle(op: &str, request: &Value) -> Result<Value, String> {
                 "nodes": change.nodes.iter().map(node_json).collect::<Vec<_>>(),
             }))
         }
+        "doc_places" => {
+            let view = parse_doc(source, &keywords);
+            let list = |name: &str| {
+                request
+                    .get(name)
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+            };
+            let carets: Vec<Value> = list("offsets")
+                .map(|offset| {
+                    let offset = usize::try_from(offset.as_u64()?).ok()?;
+                    let (node, inside) = caret_at(&view, source, byte_at(source, offset));
+                    Some((node, shown_offset(&node_json(&view.nodes[node]), inside)))
+                })
+                .map(|caret| caret_json(&caret))
+                .collect();
+            let in_file = TodoKeywords::from_source(source).unwrap_or_else(|| keywords.clone());
+            let offsets: Vec<Option<usize>> = list("carets")
+                .map(|caret| {
+                    let (node, inside) = caret_from(caret)?;
+                    let inside = text_offset(&node_json(view.nodes.get(node)?), inside);
+                    let position = caret_position(&view, (node, inside), &in_file)?;
+                    Some(source.get(..position)?.encode_utf16().count())
+                })
+                .collect();
+            Ok(json!({ "ok": true, "carets": carets, "offsets": offsets }))
+        }
         other => Err(format!("unknown operation {other:?}")),
     }
 }
@@ -145,6 +175,18 @@ fn count(value: &Value, name: &str) -> usize {
         .and_then(Value::as_u64)
         .and_then(|value| usize::try_from(value).ok())
         .unwrap_or_default()
+}
+
+/// The byte position of a UTF-16 offset into `text`; the end when past it.
+fn byte_at(text: &str, units: usize) -> usize {
+    let mut seen = 0;
+    for (at, character) in text.char_indices() {
+        if seen >= units {
+            return at;
+        }
+        seen += character.len_utf16();
+    }
+    text.len()
 }
 
 fn caret_from(value: &Value) -> Option<Caret> {
@@ -656,6 +698,46 @@ mod tests {
             (Some(1), Some(1))
         );
         assert_eq!(diff["nodes"][0]["content"][0]["text"], "B");
+    }
+
+    #[test]
+    fn places_in_the_text_and_in_the_editor_match() {
+        let source = "#+TITLE: T\n* TODO Ship *it* 🎉 now :work:\n- [ ] on <2026-12-17 Thu> ok\n\n#+begin_src sh\nls -l\n#+end_src\nend";
+        let nodes = call(json!({ "op": "doc_parse", "source": source }))["nodes"].clone();
+        let mut carets = Vec::new();
+        for (index, node) in nodes.as_array().unwrap().iter().enumerate() {
+            let shown: usize = lengths(node).map(|(_, shown)| shown).sum();
+            carets.extend((0..=shown).map(|offset| json!({ "node": index, "offset": offset })));
+        }
+        let there = call(json!({ "op": "doc_places", "source": source, "carets": carets }));
+        let back = call(json!({
+            "op": "doc_places", "source": source, "offsets": there["offsets"],
+        }));
+        // One inside the emoji, where no caret can be, comes out behind it.
+        let inside = carets
+            .iter()
+            .position(|caret| *caret == json!({ "node": 1, "offset": 9 }))
+            .unwrap();
+        carets[inside]["offset"] = json!(10);
+        assert_eq!(back["carets"], json!(carets));
+
+        // Before "now": past the marks of "it" and the two units of the emoji.
+        let units = |text: &str| source[..source.find(text).unwrap()].encode_utf16().count();
+        let places = call(json!({
+            "op": "doc_places", "source": source,
+            "offsets": [units("now"), units(" ok"), units("ls"), 10_000],
+            "carets": [{ "node": 1, "offset": 11 }, { "node": 99, "offset": 0 }],
+        }));
+        assert_eq!(
+            places["carets"],
+            json!([
+                { "node": 1, "offset": 11 },
+                { "node": 2, "offset": 4 },
+                { "node": 4, "offset": 0 },
+                { "node": 5, "offset": 3 },
+            ])
+        );
+        assert_eq!(places["offsets"], json!([units("now"), null]));
     }
 
     #[test]

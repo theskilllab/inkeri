@@ -163,6 +163,16 @@ class Device {
     await this.call("POST", `${this.session}/actions`, { actions: [{ type: "key", id: "keys", actions }] });
   }
 
+  /** Starts an empty line of text at the end of the page. */
+  async newLine() {
+    await this.click("#below-page");
+    await this.keys("\uE007");
+    // After a list item Enter makes another one, and once more ends the list.
+    if (await this.run(() => document.querySelector(".odoc").lastElementChild.matches(".odoc-li"))) {
+      await this.keys("\uE007");
+    }
+  }
+
   async saved() {
     await pause(200);
     await this.until("the page is saved", () => document.querySelector("#status").dataset.state === "saved");
@@ -238,19 +248,19 @@ try {
   await a.picture("desktop-pages");
   await a.open("Garden");
   await a.shows("Plant the beans");
-  await a.call("POST", `${await a.find("#add-line")}/click`, {});
+  await a.newLine();
   await a.picture("desktop-line");
   await a.keys("Mulch /check");
   await a.until("the menu is open", () => document.querySelector(".slash-menu:not([hidden])") !== null);
   await a.keys("\uE007");
   await a.until("the line is a checkbox", () =>
     [...document.querySelectorAll(".odoc-li")].some((line) => line.querySelector(".odoc-box:not([hidden])") && line.innerText.trim() === "Mulch"));
-  check("+ Add a line and the / menu work after text", true);
+  check("a new line and the / menu work after text", true);
   await a.saved();
 
   // A date, typed around in the engine the app has on a Mac
   const [LEFT, RIGHT, BACKSPACE, END, ENTER] = ["\uE012", "\uE014", "\uE003", "\uE010", "\uE007"];
-  await a.call("POST", `${await a.find("#add-line")}/click`, {});
+  await a.newLine();
   await a.keys("Call /date");
   await a.until("the menu is open", () => document.querySelector(".slash-menu:not([hidden])") !== null);
   await a.keys(ENTER);

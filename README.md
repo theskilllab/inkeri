@@ -25,7 +25,8 @@ server, and you can edit a page together with someone else.
   as a zip of `.org` files.
 - **Sync between your devices:** scan a code once and every page follows.
   Edits made at the same time, or while offline, merge.
-- **Shared pages:** give someone a code and edit a page together, live.
+- **Shared pages:** give someone a code and edit a page together, live. You see
+  who else is on the page and where they are typing.
 - **Always-on peer:** a small service you can host so that devices sync even
   when they are never online together. It cannot read your notes.
 

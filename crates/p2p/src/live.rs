@@ -65,7 +65,16 @@
 //! | `sync-offline`| `offline`                                   | as `space`; stops or goes on syncing, also after a restart |
 //! | `sync-relay`  | `address`                                   | as `space`; uses this relay, or the public ones when empty |
 //!
+//! | `here`        | `page`, `version`, `at`, `editing`          | tells who syncs the page that it is open here; `at` is where the caret is, if anywhere |
+//! | `away`        |                                             | no page is open here                    |
+//! | `visitors`    |                                             | `pages`, as in the event `here`         |
+//! | `person-name` | `name`                                      | as `space`; what other people are told this person is called |
+//!
 //! Every answer has `ok`; a failed one has `error`.
+//!
+//! The app repeats `here` at least every minute, and says `away` when it is no
+//! longer looked at; a page that is not heard of again counts as left.
+//! `space` has the person's own name as `person`.
 //!
 //! `space-add` puts a page the app holds on the list. For a journal day that
 //! another device already wrote, the two texts are combined. `space-adopt`
@@ -84,6 +93,11 @@
 //! # Events
 //!
 //! `{"event": "sync", "sync"}` when any of that changed.
+//!
+//! `{"event": "here", "pages"}` when another device opened a page, left it, or
+//! moved its caret: for each page others are on, the note's `version` and
+//! `visitors`, each with `device`, `name`, `own` (one of this person's own
+//! devices), `editing`, and `at`, where its caret is in that version.
 //!
 //! `{"event": "changed", "page", "version"}` when a synced page changed,
 //! `{"event": "peers", "page", "peers"}` when a device started or stopped
@@ -113,10 +127,11 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
 use crate::blind::{Client, Keys};
+use crate::here::Here;
 use crate::nearby;
 use crate::net::{Handle, Node, PeerError, Reach};
 use crate::note::{Note, NoteError, parse_version, version_text};
-use crate::pair::{self, Door, clean_name};
+use crate::pair::{self, Door, clean_name, one_line};
 
 /// How long joining waits for the other device to answer and send the note.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -137,6 +152,8 @@ const DEVICE_ENTRY: &str = "device:";
 const PEER_ENTRY: &str = "peer:";
 const NAME_ENTRY: &str = "name:";
 const FOLDER_ENTRY: &str = "folder:";
+/// What the person calls themself.
+const PERSON_ENTRY: &str = "person";
 
 /// The longest path of a folder the list takes, in bytes.
 const FOLDER_MAX: usize = 1000;
@@ -151,6 +168,12 @@ const NEARBY_CHECK: Duration = Duration::from_secs(60);
 
 /// How long the report on syncing waits after each, at least.
 const REPORT_DELAY: Duration = Duration::from_millis(120);
+
+/// How often the app is told where other people's carets are, at most.
+const VISITORS_DELAY: Duration = Duration::from_millis(50);
+
+/// How long the app can be silent before the page it had open counts as left.
+const HERE_FOR: Duration = Duration::from_secs(90);
 
 /// How often an always-on peer is asked what it has when nothing said to.
 const KEEP_CHECK: Duration = Duration::from_secs(30);
@@ -237,6 +260,10 @@ struct Settings {
     /// The relay to use in the place of the public ones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay: Option<RelayUrl>,
+    /// What the person calls themself, for when there is no list to keep it
+    /// on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    person: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -287,6 +314,8 @@ struct Inner {
     /// This device waiting to be let in somewhere, while that can still be
     /// called off.
     asking: Mutex<Option<tokio::task::AbortHandle>>,
+    /// Takes this device off the page it is on when the app stops saying so.
+    leaving: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 /// This device's synced notes. Cloning gives another handle to the same hub.
@@ -658,6 +687,67 @@ impl Inner {
         Ok(())
     }
 
+    /// What the person calls themself, the same on all their devices.
+    fn person(&self) -> Option<String> {
+        let listed = self.list().and_then(|(_, list)| {
+            let entries = list.entries();
+            let entry = entries.into_iter().find(|(key, _)| key == PERSON_ENTRY);
+            entry.map(|(_, name)| one_line(&name))
+        });
+        listed
+            .or_else(|| self.state().settings.person.clone())
+            .filter(|name| !name.is_empty())
+    }
+
+    /// Who else is on this device's pages; see the module documentation.
+    fn visitors(&self) -> Value {
+        let others_here = self.node.others_here();
+        if others_here.is_empty() {
+            return json!({});
+        }
+        let own: HashSet<EndpointId> = self
+            .own_devices()
+            .iter()
+            .filter_map(|remote| parse_remote(remote))
+            .map(|addr| addr.id)
+            .collect();
+        let names = self.names();
+        let mut pages = serde_json::Map::new();
+        for (doc, others) in others_here {
+            let (Some(page), Some(handle)) = (self.page_of(&doc), self.node.get(&doc)) else {
+                continue;
+            };
+            // Read first: a place found in a later text is off by little, and
+            // the change that made it so is told next.
+            let version = version_text(&handle.version());
+            let visitors: Vec<Value> = others
+                .into_iter()
+                .map(|(id, here)| {
+                    let device = id.to_string();
+                    let own = own.contains(&id);
+                    json!({
+                        // An own device is known by what it is called.
+                        "name": if own { names.get(&device).cloned() } else { here.name },
+                        "device": device,
+                        "own": own,
+                        "editing": here.editing,
+                        "at": here.place.and_then(|place| handle.find_place(&place)),
+                    })
+                })
+                .collect();
+            pages.insert(page, json!({ "version": version, "visitors": visitors }));
+        }
+        Value::Object(pages)
+    }
+
+    /// Says that this device left the page it was on.
+    fn leave_page(&self) {
+        if let Some(task) = lock(&self.leaving).take() {
+            task.abort();
+        }
+        self.node.enter(None);
+    }
+
     /// The always-on peers on the list, as they should be dialled.
     fn own_peers(&self) -> Vec<String> {
         let Some((_, list)) = self.list() else {
@@ -895,7 +985,12 @@ impl Inner {
 
     fn summary(&self) -> Value {
         let Some((space, list)) = self.list() else {
-            return json!({ "ok": true, "paired": false, "sync": self.sync() });
+            return json!({
+                "ok": true,
+                "paired": false,
+                "person": self.person(),
+                "sync": self.sync(),
+            });
         };
         let pages: Vec<Value> = self
             .entries()
@@ -930,6 +1025,7 @@ impl Inner {
             "ok": true,
             "paired": true,
             "name": names.get(&self.node.id().to_string()),
+            "person": self.person(),
             "devices": others.len(),
             "others": others,
             "linked": links.len(),
@@ -1044,6 +1140,28 @@ async fn report(inner: Arc<Inner>) {
         }
         // A burst of typing, or a whole list being sent, is told in steps.
         tokio::time::sleep(REPORT_DELAY).await;
+    }
+}
+
+/// Tells the app who is on its pages whenever that changes, or the text their
+/// carets are in does.
+async fn show_visitors(inner: Arc<Inner>) {
+    let mut here = inner.node.here_changes();
+    let mut edits = inner.edits.subscribe();
+    let mut told = json!({});
+    loop {
+        here.borrow_and_update();
+        edits.borrow_and_update();
+        let pages = inner.visitors();
+        if pages != told {
+            inner.emit(json!({ "event": "here", "pages": pages }));
+            told = pages;
+        }
+        tokio::select! {
+            changed = here.changed() => if changed.is_err() { return },
+            changed = edits.changed() => if changed.is_err() { return },
+        }
+        tokio::time::sleep(VISITORS_DELAY).await;
     }
 }
 
@@ -1361,6 +1479,7 @@ impl Hub {
             nearby: Mutex::default(),
             look_again: tokio::sync::Notify::new(),
             asking: Mutex::default(),
+            leaving: Mutex::default(),
         });
         if let Some(space) = space {
             inner.hold(&space.id, || Note::seeded(&space.id, ""))?;
@@ -1378,6 +1497,7 @@ impl Hub {
         let running = [
             tokio::spawn(reconnect(inner.clone())),
             tokio::spawn(report(inner.clone())),
+            tokio::spawn(show_visitors(inner.clone())),
         ];
         if let Ok(mut tasks) = inner.tasks.lock() {
             tasks.extend(running.iter().map(tokio::task::JoinHandle::abort_handle));
@@ -1517,6 +1637,49 @@ impl Hub {
                 Ok(json!({ "ok": true, "live": false }))
             }
             "space" => Ok(inner.summary()),
+            "here" => {
+                let page = text_field(request, "page")?;
+                let version = parse_version(text_field(request, "version")?)
+                    .ok_or_else(|| failure("unknown-version"))?;
+                let (binding, handle) = inner
+                    .bound(page)
+                    .ok_or_else(|| failure("this page is not synced"))?;
+                let at = match request.get("at") {
+                    None | Some(Value::Null) => None,
+                    Some(_) => Some(count_field(request, "at")?),
+                };
+                let here = Here {
+                    name: inner.person(),
+                    editing: request["editing"].as_bool().unwrap_or(false),
+                    place: at.and_then(|at| handle.place_at(&version, at)),
+                };
+                let later = Arc::downgrade(inner);
+                let task = tokio::spawn(async move {
+                    tokio::time::sleep(HERE_FOR).await;
+                    if let Some(inner) = later.upgrade() {
+                        inner.node.enter(None);
+                    }
+                });
+                if let Some(before) = lock(&inner.leaving).replace(task.abort_handle()) {
+                    before.abort();
+                }
+                inner.node.enter(Some((binding.doc, here)));
+                Ok(json!({ "ok": true }))
+            }
+            "away" => {
+                inner.leave_page();
+                Ok(json!({ "ok": true }))
+            }
+            "visitors" => Ok(json!({ "ok": true, "pages": inner.visitors() })),
+            "person-name" => {
+                let name = one_line(text_field(request, "name")?);
+                if let Some((_, list)) = inner.list() {
+                    list.put_entry(PERSON_ENTRY, &name).map_err(failure)?;
+                }
+                inner.state().settings.person = Some(name);
+                inner.store_settings().map_err(failure)?;
+                Ok(inner.summary())
+            }
             "sync-now" => {
                 self.network_changed().await;
                 // Wakes the always-on peers' tasks as well.
@@ -1815,6 +1978,10 @@ impl Hub {
             });
             inner.store_space().map_err(failure)?;
             inner.announce().map_err(failure)?;
+            let person = inner.state().settings.person.clone();
+            if let (Some(name), Some((_, list))) = (person, inner.list()) {
+                list.put_entry(PERSON_ENTRY, &name).map_err(failure)?;
+            }
         }
         Ok(())
     }
@@ -2083,7 +2250,7 @@ impl Hub {
     async fn settings_changed(&self) -> Result<Value, Value> {
         let inner = &self.inner;
         inner.store_settings().map_err(failure)?;
-        let Settings { offline, relay } = inner.state().settings.clone();
+        let Settings { offline, relay, .. } = inner.state().settings.clone();
         inner.node.configure(offline, relay).await;
         if !offline {
             inner.relink.notify_one();
@@ -2311,6 +2478,138 @@ mod tests {
         })
         .await
         .expect("a change is announced")
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_device_gets_every_one_of_hundreds_of_pages() {
+        // Both devices dial, so the old limit of 100 on each side let 200 by.
+        const PAGES: usize = 220;
+        let a = Hub::start(scratch("a"), Reach::Direct).await.unwrap();
+        let b = Hub::start(scratch("b"), Reach::Direct).await.unwrap();
+        ask(&a, json!({ "op": "space-start" })).await;
+        for index in 0..PAGES {
+            let page = json!({
+                "op": "space-add", "page": format!("p{index}"), "kind": "page",
+                "source": format!("* {index}\n"),
+            });
+            assert_eq!(ask(&a, page).await["ok"], true);
+        }
+        pair(&a, &b).await;
+        let found = listed(&b, "page", PAGES).await;
+        let texts = || -> HashSet<String> {
+            let text = |doc: &String| b.inner.node.get(doc).map(|note| note.text());
+            found.iter().filter_map(text).collect()
+        };
+        let expected: HashSet<String> = (0..PAGES).map(|index| format!("* {index}\n")).collect();
+        let arrived = async {
+            while texts() != expected {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(40), arrived)
+            .await
+            .expect("every page arrives");
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    /// Waits until `hub` sees exactly one other on `page`, as `wanted` says.
+    async fn visited(hub: &Hub, page: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+        let wait = async {
+            loop {
+                let pages = ask(hub, json!({ "op": "visitors" })).await["pages"].clone();
+                let visitors = pages[page]["visitors"].as_array().cloned();
+                if let Some([one]) = visitors.as_deref()
+                    && wanted(one)
+                {
+                    return one.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), wait)
+            .await
+            .expect("somebody is on the page")
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn people_on_a_shared_page_see_each_others_carets() {
+        let a = Hub::start(scratch("a"), Reach::Direct).await.unwrap();
+        let b = Hub::start(scratch("b"), Reach::Direct).await.unwrap();
+        share_and_join(&a, &b, "* One\nbody\n").await;
+        let named = ask(&b, json!({ "op": "person-name", "name": " Bo\n" })).await;
+        assert_eq!(named["person"], "Bo");
+        let mut events = a.events();
+        let opened = ask(&b, json!({ "op": "open", "page": "theirs" })).await;
+        let here = json!({
+            "op": "here", "page": "theirs", "version": opened["version"], "at": 8, "editing": true,
+        });
+        assert_eq!(ask(&b, here).await["ok"], true);
+        let seen = visited(&a, "mine", |one| one["at"] == 8).await;
+        assert_eq!(seen["name"], "Bo");
+        assert_eq!(seen["own"], false);
+        assert_eq!(seen["editing"], true);
+        assert_eq!(seen["device"], b.id().to_string());
+
+        // Text added above moves the caret along, and the app hears of it.
+        let opened = ask(&a, json!({ "op": "open", "page": "mine" })).await;
+        let edit = json!({
+            "op": "edit", "page": "mine", "base": opened["version"],
+            "start": 0, "delete": 0, "insert": "New\n",
+        });
+        let version = ask(&a, edit).await["version"].clone();
+        let told = async {
+            loop {
+                let event = events.recv().await.unwrap();
+                let page = &event["pages"]["mine"];
+                if event["event"] == "here" && page["version"] == version {
+                    return page["visitors"][0]["at"].clone();
+                }
+            }
+        };
+        let at = tokio::time::timeout(Duration::from_secs(5), told).await;
+        assert_eq!(at.expect("the app is told"), 12);
+
+        ask(&b, json!({ "op": "away" })).await;
+        let left = async {
+            while ask(&a, json!({ "op": "visitors" })).await["pages"] != json!({}) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), left)
+            .await
+            .expect("b has left");
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_own_device_on_a_page_is_called_by_its_name() {
+        let a = Hub::start(scratch("a"), Reach::Direct).await.unwrap();
+        let b = Hub::start(scratch("b"), Reach::Direct).await.unwrap();
+        ask(&a, json!({ "op": "person-name", "name": "Ann" })).await;
+        ask(&a, json!({ "op": "space-start" })).await;
+        ask(
+            &a,
+            json!({ "op": "space-add", "page": "a1", "kind": "page", "source": "* One\n" }),
+        )
+        .await;
+        pair(&a, &b).await;
+        ask(&b, json!({ "op": "space-name", "name": "Tablet" })).await;
+        let found = listed(&b, "page", 1).await;
+        doc_text(&b, &found[0], "* One\n").await;
+        let opened = ask(
+            &b,
+            json!({ "op": "space-adopt", "page": "b1", "doc": found[0] }),
+        )
+        .await;
+        let here = json!({ "op": "here", "page": "b1", "version": opened["version"] });
+        assert_eq!(ask(&b, here).await["ok"], true);
+        let seen = visited(&a, "a1", |one| one["name"] == "Tablet").await;
+        assert_eq!(seen["own"], true);
+        assert_eq!(seen["at"], Value::Null);
+        a.shutdown().await;
+        b.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

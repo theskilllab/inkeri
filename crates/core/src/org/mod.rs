@@ -11,8 +11,8 @@ pub use body::{
     parse_inlines, render_inlines, snap_to_words,
 };
 pub use doc::{
-    Atom, Caret, Change, DocError, DocNode, DocView, RawRole, Run, apply_window, diff_docs,
-    parse_doc, render_doc, render_node,
+    Atom, Caret, Change, DocError, DocNode, DocView, RawRole, Run, apply_window, caret_at,
+    caret_position, diff_docs, parse_doc, render_doc, render_node,
 };
 pub use model::{
     Diagnostic, Document, Heading, Link, Planning, Severity, TodoKeywords, TodoState, scan_links,

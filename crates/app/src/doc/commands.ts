@@ -252,6 +252,109 @@ export function insertBlock(lang: string): Command {
   };
 }
 
+/** Takes the caret out of a code block or the like, to the line below it. An
+ * empty line there will do, else it gets one. */
+export const leaveBlock: Command = (state, dispatch) => {
+  const here = current(state);
+  if (!here?.node.type.spec.code) return false;
+  const { tr, schema } = state;
+  const after = here.position + here.node.nodeSize;
+  const next = state.doc.nodeAt(after);
+  if (next?.type.name !== "paragraph" || next.content.size > 0) {
+    tr.insert(after, schema.nodes.paragraph.create({ indent: "" }));
+  }
+  tr.setSelection(TextSelection.create(tr.doc, after + 1));
+  dispatch?.(tr.scrollIntoView());
+  return true;
+};
+
+/** Enter after two empty lines at the end of a block leaves it, without them. */
+export const leaveBlockOnEnter: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  const { parent } = $from;
+  if (!empty || !parent.type.spec.code || $from.parentOffset < parent.content.size) return false;
+  if (!parent.textContent.endsWith("\n\n")) return false;
+  return leaveBlock(state, dispatch && ((tr) => dispatch(tr.delete($from.pos - 2, $from.pos))));
+};
+
+/** Arrow down at the end of a block with nothing below it. */
+export const leaveLastBlock: Command = (state, dispatch) => {
+  const { $from, empty } = state.selection;
+  if (!empty || !$from.parent.type.spec.code || $from.after(1) < state.doc.content.size) return false;
+  if ($from.parentOffset < $from.parent.content.size) return false;
+  return leaveBlock(state, dispatch);
+};
+
+/** Backspace in an empty code block makes it a line of text. */
+export const unwrapEmptyBlock: Command = (state, dispatch) => {
+  const here = current(state);
+  if (here?.node.type.name !== "region" || here.node.content.size > 0) return false;
+  const { position, node } = here;
+  const tr = state.tr.replaceWith(
+    position,
+    position + node.nodeSize,
+    state.schema.nodes.paragraph.create({ indent: "" }),
+  );
+  tr.setSelection(TextSelection.create(tr.doc, position + 1));
+  dispatch?.(tr.scrollIntoView());
+  return true;
+};
+
+/** The selected lines of text and list items; `null` when there are others. */
+function plainLines(state: EditorState): { node: PMNode; position: number }[] | null {
+  const { from, to } = state.selection;
+  const lines: { node: PMNode; position: number }[] = [];
+  let others = false;
+  state.doc.nodesBetween(from, to, (node, position) => {
+    if (node.type.name === "paragraph" || node.type.name === "item") lines.push({ node, position });
+    else others = true;
+    return false;
+  });
+  return others || lines.length === 0 ? null : lines;
+}
+
+/** Whether the caret, or all that is selected, is in lines with a checkbox. */
+export function inCheckboxes(state: EditorState): boolean {
+  const lines = plainLines(state);
+  return lines !== null && lines.every(({ node }) => node.type.name === "item" && node.attrs.checkbox !== null);
+}
+
+/**
+ * Gives the selected lines a checkbox, or makes them plain text again when
+ * all have one. A heading keeps what it is and gets one below it.
+ */
+export const toggleCheckboxes: Command = (state, dispatch) => {
+  const { item, paragraph } = state.schema.nodes;
+  const here = current(state);
+  const tr = state.tr;
+  if (here?.node.type.name === "heading" && state.selection.empty) {
+    const at = belowHeading(state.doc, here.position);
+    tr.insert(at, item.create({ indent: 0, bullet: "-", checkbox: " " }));
+    tr.setSelection(TextSelection.create(tr.doc, at + 1));
+    dispatch?.(tr.scrollIntoView());
+    return true;
+  }
+  const lines = plainLines(state);
+  if (!lines) return false;
+  const off = inCheckboxes(state);
+  for (const { node, position } of lines) {
+    // The empty lines between others stay empty.
+    if (lines.length > 1 && node.content.size === 0) continue;
+    const isItem = node.type === item;
+    if (off) tr.setNodeMarkup(position, paragraph, { indent: "" });
+    else {
+      tr.setNodeMarkup(position, item, {
+        indent: isItem ? node.attrs.indent : 0,
+        bullet: isItem ? node.attrs.bullet : "-",
+        pre: "",
+        checkbox: (isItem && node.attrs.checkbox) || " ",
+      });
+    }
+  }
+  dispatch?.(tr.scrollIntoView());
+  return true;
+};
+
 /** Deletes the date right before (-1) or after (1) the caret in one go. */
 export function deleteStamp(side: -1 | 1): Command {
   return (state, dispatch) => {
@@ -332,12 +435,13 @@ export function setLine(kind: LineKind, task: string | null): Command {
   };
 }
 
-/** Puts the caret on an empty last line, adding one if there is none. */
-export const addLine: Command = (state, dispatch) => {
+/** Puts the caret at the end of the page: after its text, or below a block,
+ * on a line of its own. */
+export const endOfPage: Command = (state, dispatch) => {
   const { doc, schema } = state;
   const tr = state.tr;
   const last = doc.lastChild;
-  if (last?.type.name !== "paragraph" || last.content.size > 0) {
+  if (!last?.isTextblock || last.type.spec.code) {
     tr.insert(doc.content.size, schema.nodes.paragraph.create({ indent: "" }));
   }
   tr.setSelection(TextSelection.create(tr.doc, tr.doc.content.size - 1));

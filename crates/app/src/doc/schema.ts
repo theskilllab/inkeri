@@ -7,6 +7,7 @@
 
 import { Mark, Node } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
+import type { ViewMutationRecord } from "@tiptap/pm/view";
 
 import { iconMarkup, icon } from "../ui/icons.ts";
 import { dateChips, fullDateLabel, shortDateLabel, stampLabel, todayIso } from "../dates.ts";
@@ -21,6 +22,14 @@ export interface DocActions {
   toggleCheckbox(position: number): void;
   isDone(keyword: string | null): boolean;
 }
+
+/**
+ * Whether a change is in the buttons and labels around the text, which are
+ * drawn here. One among the parts themselves is not from here: the system took
+ * the line apart, and it has to be drawn again.
+ */
+const outside = (text: HTMLElement, dom: HTMLElement, mutation: ViewMutationRecord): boolean =>
+  !text.contains(mutation.target) && !(mutation.type === "childList" && mutation.target === dom);
 
 const hidden = (value: unknown) => ({ default: value, rendered: false });
 
@@ -165,8 +174,7 @@ export const OrgHeading = Node.create<{ actions: DocActions | null }>({
           paint(updated);
           return true;
         },
-        ignoreMutation: (mutation) =>
-          !text.contains(mutation.target) && mutation.target !== text,
+        ignoreMutation: (mutation) => outside(text, dom, mutation),
       };
     };
   },
@@ -244,8 +252,7 @@ export const OrgItem = Node.create<{ actions: DocActions | null }>({
           paint(updated);
           return true;
         },
-        ignoreMutation: (mutation) =>
-          !text.contains(mutation.target) && mutation.target !== text,
+        ignoreMutation: (mutation) => outside(text, dom, mutation),
       };
     };
   },

@@ -33,6 +33,8 @@ export interface PageTreeOptions {
   onName(refocus: boolean): void;
   onNameCancel(): void;
   onFolderMenu(path: string, anchor: HTMLElement): void;
+  /** Marks for who else is on a page. */
+  visitors(noteId: string): HTMLElement | null;
   activePageId: string | null;
   /** Paths of the folders that are unfolded. */
   openFolders: string[];
@@ -182,6 +184,8 @@ export function renderPageTree(host: HTMLElement, options: PageTreeOptions): voi
         icon("file"),
         create("span", "page-title", page.title),
       );
+      const visitors = options.visitors(page.noteId);
+      if (visitors) row.append(visitors);
       row.addEventListener("click", () => options.onPage(page.noteId));
       const more = create("button", "page-menu");
       more.type = "button";

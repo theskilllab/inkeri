@@ -17,8 +17,8 @@
 use automerge::sync::{self, SyncDoc};
 use automerge::transaction::{CommitOptions, Transactable};
 use automerge::{
-    ActorId, AutoCommit, AutomergeError, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarValue,
-    Value,
+    ActorId, AutoCommit, AutomergeError, ChangeHash, Cursor, CursorPosition, ObjId, ObjType, ROOT,
+    ReadDoc, ScalarValue, Value,
 };
 
 const TEXT: &str = "text";
@@ -329,6 +329,35 @@ impl Note {
         Ok(replace_lines(&mut self.doc, &object, text)?)
     }
 
+    /// A place in the text as it was at `version`, given in UTF-16 units, as
+    /// something every device can find again, also after edits around it; see
+    /// [`Note::find_place`].
+    pub fn place_at(&self, version: &[ChangeHash], units: usize) -> Option<String> {
+        let object = self.object()?;
+        if !self.knows(version) {
+            return None;
+        }
+        let text = self.doc.text_at(&object, version).ok()?;
+        let index = scalar_index(&text, units);
+        let place = if index >= text.chars().count() {
+            CursorPosition::End
+        } else {
+            CursorPosition::Index(index)
+        };
+        let cursor = self.doc.get_cursor(&object, place, Some(version)).ok()?;
+        Some(cursor.to_string())
+    }
+
+    /// Where that place is now, in UTF-16 units. `None` if it is in text this
+    /// device has not received yet, or no place at all.
+    pub fn find_place(&self, place: &str) -> Option<usize> {
+        let object = self.object()?;
+        let cursor = Cursor::try_from(place).ok()?;
+        let index = self.doc.get_cursor_position(&object, &cursor, None).ok()?;
+        let text = self.doc.text(&object).ok()?;
+        Some(text.chars().take(index).map(char::len_utf16).sum())
+    }
+
     /// The next sync message for the device `state` stands for, if there is
     /// anything to tell it.
     pub fn generate(&mut self, state: &mut sync::State) -> Option<Vec<u8>> {
@@ -394,6 +423,31 @@ mod tests {
             }
         }
         panic!("sync did not settle");
+    }
+
+    #[test]
+    fn a_place_stays_put_while_the_text_around_it_changes() {
+        let mut a = Note::create("* One\n🎉 body\n").unwrap();
+        let mut b = Note::empty();
+        sync(&mut a, &mut b);
+        // Before "body"; the party popper is two units.
+        let version = a.heads();
+        let place = a.place_at(&version, 9).unwrap();
+        assert_eq!(b.find_place(&place), Some(9));
+        let before = b.heads();
+        b.splice_from(&before, 0, 0, "#+TITLE: T\n").unwrap();
+        assert_eq!(b.find_place(&place), Some(20));
+        // The end stays the end.
+        let end = a.place_at(&version, 14).unwrap();
+        assert_eq!(b.find_place(&end), Some(25));
+        // In text b does not have yet.
+        a.splice_from(&version, 6, 0, "new ").unwrap();
+        let version = a.heads();
+        let place = a.place_at(&version, 7).unwrap();
+        assert_eq!(b.find_place(&place), None);
+        sync(&mut a, &mut b);
+        assert_eq!(b.find_place(&place), Some(18));
+        assert_eq!(b.find_place("nowhere"), None);
     }
 
     #[test]

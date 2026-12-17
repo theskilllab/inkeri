@@ -181,6 +181,19 @@ try {
   );
   check("both copies show the same text", (await sourceOf(a)) === (await sourceOf(b)));
 
+  // Both type in the same line, at the same place.
+  for (const page of [a, b]) {
+    await page.locator(".odoc-h-text", { hasText: "From A" }).click();
+    await page.keyboard.press("End");
+  }
+  await Promise.all([a.keyboard.type("aaaaaa", { delay: 25 }), b.keyboard.type("bbbbbb", { delay: 25 })]);
+  await a.waitForTimeout(1000);
+  check(
+    "typing in one line on both at once keeps both words in it",
+    /\* TODO From A(a{6}b{6}|b{6}a{6})\n/.test(await sourceOf(a)) && (await sourceOf(a)) === (await sourceOf(b)),
+    JSON.stringify([await sourceOf(a), await sourceOf(b)]),
+  );
+
   // The caret stays where the user is typing while the other side edits.
   await a.locator(".odoc-h-text", { hasText: "First heading" }).click();
   await a.keyboard.press("End");
@@ -189,6 +202,8 @@ try {
   await waitSource(a, "remote line");
   await a.keyboard.type("Y");
   await waitSource(b, "delta XY");
+  // A's own panel follows its editor after a short pause.
+  await waitSource(a, "delta XY");
   check("the caret is not moved by an edit from the other side", (await sourceOf(a)).includes("delta XY\n"));
 
   // The source panel is an editor too.
@@ -198,15 +213,123 @@ try {
   await a.waitForSelector(".odoc-li:has-text('edited in the source panel')");
   check("an edit in the source panel reaches the other side", true);
 
+  // The panel keeps up while the caret is in it, so typing there does not
+  // take away what the other side just wrote.
+  await a.locator("#canonical").focus();
+  await a.keyboard.press("Control+End");
+  await a.keyboard.press("ArrowUp");
+  await a.keyboard.press("Home");
+  await b.locator(".odoc-li-text", { hasText: "from B" }).click();
+  await b.keyboard.press("End");
+  await b.keyboard.type(" five");
+  await waitSource(a, "three four five");
+  await a.keyboard.type("- [ ] ahead\n");
+  await waitSource(b, "- [ ] ahead");
+  await b.waitForTimeout(600);
+  check(
+    "typing in the source panel keeps what arrived meanwhile, and its place",
+    (await sourceOf(b)).includes("three four five\n- [ ] ahead\n") && (await sourceOf(a)) === (await sourceOf(b)),
+    JSON.stringify([await sourceOf(a), await sourceOf(b)]),
+  );
+
   // Both sides count each other.
   const title = await a.locator("#toggle-live").getAttribute("title");
   check("the button reports the connected device", /1 other device connected/.test(title ?? ""), title ?? "");
+
+  // Who is on the page, and where they type.
+  const picture = async (page, name) => {
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+  };
+  const marks = (page) => page.locator("#visitors-button").getAttribute("aria-label");
+  const marked = (page, label) =>
+    page
+      .waitForFunction((wanted) => {
+        const button = document.querySelector("#visitors-button");
+        return wanted === "" ? button.hidden : !button.hidden && button.getAttribute("aria-label") === wanted;
+      }, label, { timeout: 10_000 })
+      .then(() => true, () => false);
+  /** Says the name as a person would, in Settings. */
+  const introduce = async (page, name) => {
+    await page.click("#settings-button");
+    await page.click(".settings-nav-item[data-section=devices]");
+    await page.fill("#devices-person", name);
+    await page.click("#devices-person-send");
+    await page.waitForSelector(".settings-error[data-kind=ok]");
+    if (name === "Bo Example") await picture(page, "here-name");
+    await page.click(".settings-close");
+  };
+  await introduce(b, "Bo Example");
+  await b.click(".page-row");
+  await b.locator(".odoc-h-text", { hasText: "From A" }).click();
+  await b.keyboard.press("End");
+  await b.keyboard.type(" over");
+  await b.keyboard.type(" at");
+  check("the other side sees who is editing", await marked(a, "1 other on this page: Bo is editing"), await marks(a));
+  /** The text before B's caret in the line it is drawn in. */
+  const before = (page) =>
+    page.evaluate(() => {
+      const caret = document.querySelector(".odoc-visitor");
+      const line = caret?.closest(".odoc-visited");
+      if (!line) return null;
+      const range = document.createRange();
+      range.setStart(line, 0);
+      range.setEndBefore(caret);
+      return { text: range.toString(), name: caret.innerText };
+    });
+  const caretAfter = (page, text) =>
+    page
+      .waitForFunction((wanted) => {
+        const caret = document.querySelector(".odoc-visitor");
+        const line = caret?.closest(".odoc-visited");
+        if (!line) return false;
+        const range = document.createRange();
+        range.setStart(line, 0);
+        range.setEndBefore(caret);
+        return range.toString().endsWith(wanted);
+      }, text, { timeout: 5000 })
+      .then(() => true, () => false);
+  check("and where, with a name", (await caretAfter(a, " over at")) && (await before(a)).name === "Bo", JSON.stringify(await before(a)));
+  const lineBox = await a.evaluate(() => {
+    const caret = document.querySelector(".odoc-visitor");
+    const bar = caret.getBoundingClientRect();
+    const line = caret.closest(".odoc-visited").getBoundingClientRect();
+    return { inside: bar.top >= line.top - 1 && bar.bottom <= line.bottom + 1, width: bar.width };
+  });
+  check("the caret stands in its line and takes no room", lineBox.inside && lineBox.width === 0, JSON.stringify(lineBox));
+  await picture(a, "here-desktop");
+  await b.keyboard.press("ArrowLeft");
+  await b.keyboard.press("ArrowLeft");
+  check("the caret follows when only moved", await caretAfter(a, " over "), JSON.stringify(await before(a)));
+  // A types in front of it; B is told to be a little further on at once.
+  await a.locator(".odoc-h-text", { hasText: "First heading" }).click();
+  await a.keyboard.press("Home");
+  await a.keyboard.type("My ");
+  await waitSource(b, "* My First");
+  check("and stays between the same letters", await caretAfter(a, " over "), JSON.stringify(await before(a)));
+  check("the caret is not in the text", !(await sourceOf(a)).includes("Bo"));
+  check("B sees A, who gave no name", await marked(b, "1 other on this page: Someone is editing"), await marks(b));
+
+  await a.click("#visitors-button");
+  const list = await a.locator("#visitors-panel").innerText();
+  check("the marks open a list", /On this page · 1\s+BE\s+Bo Example\s+Editing/.test(list), JSON.stringify(list));
+  await picture(a, "here-list");
+  await a.keyboard.press("Escape");
+  check("Escape closes it and goes back", (await a.locator("#visitors-panel").isHidden()) && (await a.evaluate(() => document.activeElement.id)) === "visitors-button");
+  check("the page list shows it too", (await a.locator(".page-row .visitor-dot").innerText()) === "B");
+
+  // Looking at another page is leaving this one.
+  await b.click("#new-page");
+  check("leaving the page is seen", (await marked(a, "")) && (await a.locator(".odoc-visitor, .odoc-visited, .visitor-dot").count()) === 0);
+  await b.click(".page-row:not([aria-current])");
+  check("coming back only to read is seen as that", await marked(a, "1 other on this page: Bo is viewing"), await marks(a));
+  check("and shows no caret", (await a.locator(".odoc-visitor").count()) === 0);
 
   // B's service restarts (the app is closed and opened again). The shared
   // page is still shared, and it catches up on what A typed meanwhile.
   await b.context().close();
   hubB.child.kill("SIGINT");
   await new Promise((resolve) => hubB.child.on("exit", resolve));
+  check("closing the app is seen", await marked(a, ""), await marks(a));
   await typeAtEnd(a, "\ntyped while B was away");
   await waitSource(a, "typed while B was away");
   hubB = await startHub(hubB.port, hubB.data);

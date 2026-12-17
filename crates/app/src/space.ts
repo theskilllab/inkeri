@@ -30,6 +30,8 @@ export interface SpaceInfo {
   paired: boolean;
   /** What this device is called; `null` until it was given a name. */
   name: string | null;
+  /** What the person calls themself, for people they share a page with. */
+  person: string | null;
   /** Your other devices. */
   devices: number;
   others: { id: string; name: string | null; linked: boolean; /** Seconds since 1970. */ seen?: number | null }[];
@@ -99,6 +101,7 @@ export const UNPAIRED: SpaceInfo = {
   sync: { offline: false, reach: 0, waiting: 0, relay: { own: null, connected: false } },
   paired: false,
   name: null,
+  person: null,
   devices: 0,
   others: [],
   linked: 0,
@@ -203,12 +206,14 @@ export class SpaceSync {
     const listed = answer.paired ? ((answer.pages as Listed[] | undefined) ?? []) : [];
     this.gone = answer.paired ? ((answer.gone as string[] | undefined) ?? []) : [];
     const sync = (answer.sync as SyncInfo | undefined) ?? UNPAIRED.sync;
+    const person = typeof answer.person === "string" ? answer.person : null;
     this.setInfo(answer.paired
       ? {
           reachable: true,
           sync,
           paired: true,
           name: typeof answer.name === "string" ? answer.name : null,
+          person,
           devices: Number(answer.devices ?? 0),
           others: (answer.others as SpaceInfo["others"] | undefined) ?? [],
           linked: Number(answer.linked ?? 0),
@@ -216,7 +221,7 @@ export class SpaceSync {
           peersLinked: Number(answer.peers_linked ?? 0),
           pages: listed.length,
         }
-      : { ...UNPAIRED, sync });
+      : { ...UNPAIRED, person, sync });
     return listed;
   }
 
@@ -305,6 +310,11 @@ export class SpaceSync {
   /** Gives this device a name the others show. */
   async rename(name: string): Promise<void> {
     this.takeInfo(await this.ask({ op: "space-name", name }));
+  }
+
+  /** What the person is called for people they share a page with. */
+  async introduce(name: string): Promise<void> {
+    this.takeInfo(await this.ask({ op: "person-name", name }));
   }
 
   /** Starts using the always-on peer that printed `code`. */

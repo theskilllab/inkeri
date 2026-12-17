@@ -35,6 +35,10 @@ const PATHS = {
     '<path d="m7 9 5-5 5 5M7 15l5 5 5-5"/>',
   todo:
     '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+  checklist:
+    '<rect x="4" y="4.5" width="5.5" height="5.5" rx="1.25"/><rect x="4" y="14" width="5.5" height="5.5" rx="1.25"/><path d="M13 7.25h7M13 16.75h7"/>',
+  codeblock:
+    '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m9.5 9-3 3 3 3M14.5 9l3 3-3 3"/>',
   clock:
     '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
   flag:
@@ -63,6 +67,7 @@ const PATHS = {
     '<path d="M20 11a8 8 0 0 0-14.5-3.5L4 9M4 4v5h5M4 13a8 8 0 0 0 14.5 3.5L20 15M20 20v-5h-5"/>',
   alert:
     '<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16.5v.01"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.5"/>',
   pencil:
     '<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17z"/>',
   tree:

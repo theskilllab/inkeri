@@ -14,10 +14,17 @@ import { EditorState, TextSelection } from "@tiptap/pm/state";
 import {
   cycleKeyword,
   deleteStamp,
+  endOfPage,
+  inCheckboxes,
   insertBlock,
+  leaveBlock,
+  leaveBlockOnEnter,
+  leaveLastBlock,
   shift,
   splitLine,
   toggleCheckboxAt,
+  toggleCheckboxes,
+  unwrapEmptyBlock,
   unwrapAtStart,
 } from "../src/doc/commands.ts";
 import {
@@ -189,6 +196,85 @@ test("typing emphasis markers makes marks and keeps the caret", () => {
   assert.equal(sourceOf(state), "say *hello* there\n");
 });
 
+test("a style that is switched on goes on over spaces until it is switched off", () => {
+  const { bold, code } = schema.marks;
+  const on = (state, mark) => apply(state, state.tr.addStoredMark(mark.create()));
+  const off = (state, mark) => apply(state, state.tr.removeStoredMark(mark));
+  let state = type(caret(open("Run \n"), 0, 4), "");
+  state = type(on(state, code), "npm run  dev");
+  assert.equal(sourceOf(state), "Run ~npm run  dev~\n");
+  assert.deepEqual(where(state), [0, 16]);
+  state = type(off(state, code), " now");
+  assert.equal(sourceOf(state), "Run ~npm run  dev~ now\n");
+  // Switched off after the space.
+  state = type(on(caret(open("\n"), 0), bold), "two words ");
+  state = type(off(state, bold), "then");
+  assert.equal(sourceOf(state), "*two words* then\n");
+  // The caret went elsewhere and came back.
+  state = type(on(caret(open("\n"), 0), bold), "one ");
+  state = type(caret(caret(state, 0, 0), 0, 4), "two");
+  assert.equal(sourceOf(state), "*one* two\n");
+  // Two at once, and two styled words that were there are left alone.
+  state = type(on(on(caret(open("~a~ ~b~ \n"), 0, 4), bold), code), "x y");
+  assert.match(sourceOf(state), /^~a~ ~b~ (\*~x y~\*|~x y~)\n$/);
+});
+
+test("a code block can be left", () => {
+  const block = "#+begin_src sh\nls\n#+end_src";
+  const enter = (state) => apply(state, state.tr.insertText("\n"));
+  // Enter on the second empty line, which takes those lines out again.
+  let state = enter(enter(caret(open(`${block}\n`), 0, 2)));
+  assert.ok(!leaveBlockOnEnter(caret(open(block), 0, 2)));
+  state = type(run(state, leaveBlockOnEnter), "after");
+  assert.equal(sourceOf(state), `${block}\nafter\n`);
+  // Arrow down where nothing is below, and only there.
+  // Also when the file has no line break at its end.
+  state = type(run(caret(open(block), 0, 2), leaveLastBlock), "x");
+  assert.equal(sourceOf(state), `${block}\nx\n`);
+  assert.ok(!leaveLastBlock(caret(open(`${block}\nmore`), 0, 2)));
+  assert.ok(!leaveLastBlock(caret(open(block), 0, 1)));
+  // An empty line that is there already is used.
+  state = type(run(caret(open(`${block}\n\n* h`), 0, 0), leaveBlock), "x");
+  assert.equal(sourceOf(state), `${block}\nx\n* h`);
+  // Backspace takes an empty one away.
+  state = run(caret(open("a\n#+begin_src\n#+end_src\nb"), 1), unwrapEmptyBlock);
+  assert.equal(sourceOf(state), "a\n\nb");
+  assert.deepEqual(where(state), [1, 0]);
+});
+
+test("checkboxes are switched on and off for the selected lines", () => {
+  const select = (state, from, to) => {
+    const end = caret(state, to).selection.from;
+    return apply(state, state.tr.setSelection(TextSelection.create(state.doc, caret(state, from).selection.from, end)));
+  };
+  let state = run(caret(open("milk\n"), 0, 2), toggleCheckboxes);
+  assert.equal(sourceOf(state), "- [ ] milk\n");
+  assert.ok(inCheckboxes(state));
+  assert.deepEqual(where(state), [0, 2]);
+  state = run(state, toggleCheckboxes);
+  assert.equal(sourceOf(state), "milk\n");
+  assert.ok(!inCheckboxes(state));
+  // Several, where what is ticked or nested stays so, and empty lines empty.
+  state = run(select(open("a\n\n- b\n  - [X] c\nd"), 0, 4), toggleCheckboxes);
+  assert.equal(sourceOf(state), "- [ ] a\n\n- [ ] b\n  - [X] c\n- [ ] d");
+  // Under a heading, below its dates.
+  state = run(caret(open("* h\nSCHEDULED: <2026-12-17 Thu>\ntext"), 0, 1), toggleCheckboxes);
+  assert.equal(sourceOf(type(state, "x")), "* h\nSCHEDULED: <2026-12-17 Thu>\n- [ ] x\ntext");
+  assert.ok(!toggleCheckboxes(caret(open("#+begin_src\nls\n#+end_src"), 0)));
+});
+
+test("Enter at the end of a file without a final line break makes a line", () => {
+  const { tr } = caret(open("a\nb"), 1, 1);
+  const state = apply(caret(open("a\nb"), 1, 1), tr.split(tr.selection.from));
+  assert.deepEqual(where(state), [2, 0]);
+  assert.equal(sourceOf(type(state, "c")), "a\nb\nc\n");
+});
+
+test("a click under the text goes to its end", () => {
+  assert.deepEqual(where(run(open("a\nlast"), endOfPage)), [1, 4]);
+  assert.equal(sourceOf(type(run(open("#+begin_src\nls\n#+end_src"), endOfPage), "x")), "#+begin_src\nls\n#+end_src\nx\n");
+});
+
 test("typing a list marker and a checkbox makes an item", () => {
   let state = open("\n");
   state = type(caret(state, 0, 0), "- [ ] milk");
@@ -285,6 +371,31 @@ test("an outside change replaces only the changed nodes", () => {
   assert.equal(state.doc.childCount, 5);
   assert.equal(state.doc.child(0), kept);
   assert.equal(state.doc.child(4), last);
+});
+
+test("the caret stays between its letters when somebody else edits its line", () => {
+  /** Opens `marked` with the caret at `|`, shows `next`, marks the caret again. */
+  const seen = (marked, next) => {
+    const lines = marked.split("\n");
+    const line = lines.findIndex((text) => text.includes("|"));
+    let state = open(marked.split("|").join(""));
+    let start = 1;
+    for (let index = 0; index < line; index += 1) start += state.doc.child(index).nodeSize;
+    const at = start + lines[line].indexOf("|");
+    state = apply(state, state.tr.setSelection(TextSelection.create(state.doc, at)));
+    state = apply(state, setSource(state, bridge, next, KEYWORDS));
+    const { $head } = state.selection;
+    const text = $head.parent.textContent;
+    return [$head.index(0), `${text.slice(0, $head.parentOffset)}|${text.slice($head.parentOffset)}`];
+  };
+  // In front of it, behind it, and right at it.
+  assert.deepEqual(seen("one\ntwo wo|rds\nend", "one\ntwo new words\nend"), [1, "two new wo|rds"]);
+  assert.deepEqual(seen("one\ntwo wo|rds\nend", "one\ntwo words more\nend"), [1, "two wo|rds more"]);
+  assert.deepEqual(seen("one\nwords|\nend", "one\nwordsX\nend"), [1, "words|X"]);
+  // The line moves down, and marks are added that are not shown.
+  assert.deepEqual(seen("one\ntwo wo|rds\nend", "one\nnew\ntwo *bold* words\nend"), [2, "two bold wo|rds"]);
+  // Its own words are gone.
+  assert.equal(seen("one\ntwo wo|rds\nend", "one\ntwo\nend")[0], 1);
 });
 
 /** Text of the top-level nodes that are not hidden by a fold. */

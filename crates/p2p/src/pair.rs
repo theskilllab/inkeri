@@ -96,9 +96,9 @@ impl std::fmt::Debug for Door {
     }
 }
 
-/// A name another device gave itself, made safe to show in one line.
-pub fn clean_name(name: &str) -> String {
-    let printable: String = name
+/// A text another device sent, made safe to show in one line.
+pub(crate) fn one_line(text: &str) -> String {
+    let printable: String = text
         .chars()
         .map(|character| if character.is_whitespace() { ' ' } else { character })
         .filter(|character| {
@@ -108,10 +108,16 @@ pub fn clean_name(name: &str) -> String {
         })
         .collect();
     let short: String = printable.trim().chars().take(MAX_NAME).collect();
-    if short.is_empty() {
+    short.trim_end().to_owned()
+}
+
+/// What to call a device that gave itself this name.
+pub fn clean_name(name: &str) -> String {
+    let name = one_line(name);
+    if name.is_empty() {
         "Unnamed device".to_owned()
     } else {
-        short.trim_end().to_owned()
+        name
     }
 }
 

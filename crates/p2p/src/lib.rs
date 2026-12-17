@@ -16,6 +16,8 @@
 //! it, encrypted with a key it never has, so that devices which are not
 //! online together still sync (the `peer` command).
 //!
+//! [`here`] tells who is on a note right now.
+//!
 //! [`pair`] adds a device to one's own with a code that works once.
 //!
 //! This is a spike. Between devices, notes are protected by iroh's transport
@@ -24,6 +26,7 @@
 //! the file tool, can read and edit.
 
 pub mod blind;
+pub mod here;
 pub mod live;
 mod nearby;
 pub mod net;
