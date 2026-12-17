@@ -3,6 +3,11 @@
 <!-- Added to the Info.plist of both the Mac and the iPad app. -->
 <plist version="1.0">
 <dict>
+  <!-- Not "no encryption": none that Apple needs documents for. That holds for
+       standard algorithms in an app that is not offered in France; see
+       docs/releasing.md before changing either. -->
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Inkeri connects straight to your other devices when they are on the same network.</string>
 </dict>
