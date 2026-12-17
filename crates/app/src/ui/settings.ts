@@ -31,10 +31,13 @@ export interface SettingsCallbacks {
   onAppearanceChange: (patch: Partial<SettingsAppearance>) => Promise<void>;
   onClose: () => void;
   backup: BackupHandlers;
+  /** The Devices section; it is told when it is shown and when it is left. */
+  devices: { element: HTMLElement; open(): void; close(): void };
 }
 
 export interface SettingsController {
-  open: () => void;
+  /** Shows the settings, at `section` when given. */
+  open: (section?: string) => void;
   close: () => void;
 }
 
@@ -46,6 +49,7 @@ interface Section {
 
 const SECTIONS: Section[] = [
   { id: "appearance", title: "Appearance", lead: "How Inkeri looks on this device." },
+  { id: "devices", title: "Devices", lead: "Keep your notes the same on all your devices. They sync directly with each other." },
   { id: "backup", title: "Backup", lead: "Take your pages out, or bring them in. No network needed." },
 ];
 
@@ -450,6 +454,7 @@ export function initSettings(
   function renderContent(): void {
     const content = host.querySelector<HTMLElement>(".settings-content");
     if (!content) return;
+    if (active.id !== "devices") callbacks.devices.close();
     content.replaceChildren();
 
     const head = create("div", "settings-page-head");
@@ -469,7 +474,10 @@ export function initSettings(
 
     content.append(create("p", "settings-lead", active.lead));
 
-    if (active.id === "backup") renderBackupSection(content);
+    if (active.id === "devices") {
+      content.append(callbacks.devices.element);
+      callbacks.devices.open();
+    } else if (active.id === "backup") renderBackupSection(content);
     else renderAppearanceSection(content);
 
     for (const item of host.querySelectorAll<HTMLElement>(".settings-nav-item")) {
@@ -503,13 +511,15 @@ export function initSettings(
     renderContent();
   }
 
-  function open(): void {
+  function open(section?: string): void {
+    active = SECTIONS.find((candidate) => candidate.id === section) ?? active;
     build();
     host.classList.remove("hidden");
   }
 
   function close(): void {
     clearFlash();
+    callbacks.devices.close();
     host.classList.add("hidden");
   }
 

@@ -268,22 +268,24 @@ try {
   await b.type("\n* Evening on B");
   await b.shows("Evening on B");
   await b.saved();
-  await a.click("#toggle-live");
-  await a.until("pairing is offered", () => document.querySelector("#live-pair")?.disabled === false);
-  await a.click("#live-pair");
-  const code = await a.until("the code is shown", () => document.querySelector("#live-pair-code")?.value);
-  await a.click("#toggle-live");
-  await b.click("#toggle-live");
-  await b.until("a code can be entered", () => document.querySelector("#live-pair-join")?.disabled === false);
-  await b.run((value) => {
-    const field = document.querySelector("#live-pair-join-code");
-    field.value = value;
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  }, code);
-  await b.click("#live-pair-join");
-  await b.until("the second device is paired", () => document.querySelector("#live-pair-code") !== null);
+  const devices = async (app) => {
+    await app.click("#settings-button");
+    await app.run(() => document.querySelector(".settings-nav-item[data-section=devices]").click());
+  };
+  await devices(a);
+  await a.click("#devices-offer");
+  const code = await a.until("the code is shown", () => document.querySelector("#devices-code")?.value);
+  await a.picture("desktop-code");
+  await devices(b);
+  await b.run((value) => (document.querySelector("#devices-join").value = value), code);
+  await b.click("#devices-join-send");
+  const number = await a.until("the other asks to be added", () => document.querySelector("#devices-number")?.textContent);
+  await b.until("both show the same number", (shown) => document.querySelector(".devices-number")?.textContent === shown, number);
+  await a.click("#devices-allow");
+  await b.until("the second device is paired", () => document.querySelector(".devices-other [data-linked=true]") !== null);
   await b.picture("desktop-paired");
-  await b.click("#toggle-live");
+  await a.click(".settings-close");
+  await b.click(".settings-close");
   check("two desktop apps pair without a server", true);
 
   await b.lists("Garden");

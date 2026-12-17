@@ -9,6 +9,8 @@ import { exportEverything, exportPage, todayIso } from "./export";
 import { setPageFolder } from "./folder";
 import { LIVE_DEFAULT_PORT, LiveNote, startPort, tauriLink, webSocketLink } from "./live";
 import type { LiveLink, LiveResponse } from "./live";
+import { createDevicesPanel } from "./ui/devices";
+import { scanCode } from "./scan";
 import { createLivePanel, type LivePanel } from "./ui/live";
 import { SpaceSync, type Bound } from "./space";
 import { applyImport, previewImport } from "./import";
@@ -119,6 +121,22 @@ let liveShare: { code: string; peers: number; offline: boolean; personal: boolea
 let space: SpaceSync | null = null;
 let liveAvailable = true;
 let livePanel: LivePanel | null = null;
+const devicesPanel = createDevicesPanel({
+  onOpen: async () => {
+    // Inside the app the hub answers this without starting the network on a
+    // device that syncs nothing. A browser has to find its service first.
+    if (!isTauri && !(await reachLive())) return;
+    await space?.reconcile();
+  },
+  onOffer: offerPairing,
+  onAnswer: async (device, allow) => (await reachSpace()).answer(device, allow),
+  onShut: async () => space?.shut(),
+  onJoin: joinPairing,
+  onLeave: async () => space?.leave(),
+  onRename: async (name) => (await reachSpace()).rename(name),
+  onPeerAdd: async (code) => void (await (await reachSpace()).addPeer(code)),
+  scan: isTauri && isIos ? scanCode : null,
+});
 let source = "";
 let model: OrgDocument;
 let ui: UiState;
@@ -329,6 +347,7 @@ async function boot(): Promise<void> {
       await saveUiState(ui);
     },
     onClose: () => closeSettings(),
+    devices: devicesPanel,
     backup: {
       exportAll: async (onProgress) => {
         if (paneWriter !== null) flushPaneSync();
@@ -941,6 +960,14 @@ function useLiveLink(link: LiveLink): void {
     if (event.event === "peers" && event.page === liveNote?.page && liveShare) {
       liveShare = { ...liveShare, peers: event.peers ?? 0 };
       renderLive();
+    } else if (event.event === "pair-ask" && event.device) {
+      devicesPanel.asked({
+        device: event.device,
+        name: event.name ?? "",
+        number: event.number ?? "",
+      });
+    } else if (event.event === "pair-gone") {
+      devicesPanel.asked(null);
     } else if (event.event === "changed" && !liveNote && event.page === activePageId) {
       // A joined page whose text had not arrived when it was opened.
       void attachLive();
@@ -956,6 +983,10 @@ function useLiveLink(link: LiveLink): void {
     onBound: (page, bound) => void attachLive(page, bound),
     onGone: leavePage,
     onInfo: (info) => {
+      // Paired by an earlier version, which had no names.
+      if (info.paired && info.devices > 0 && info.name === null) {
+        void space?.rename(defaultDeviceName()).catch(() => undefined);
+      }
       if (!isTauri) {
         try {
           if (info.paired) window.localStorage.setItem(PAIRED_KEY, "1");
@@ -1004,14 +1035,15 @@ function renderLive(): void {
     hasPage: activePageId !== null,
     journal: journalDate !== null,
     share: liveShare,
-    space: {
-      paired: info?.paired ?? false,
-      code: info?.code ?? "",
-      devices: info?.devices ?? 0,
-      linked: info?.linked ?? 0,
-      peers: info?.peers ?? 0,
-      peersLinked: info?.peersLinked ?? 0,
-    },
+    paired: info?.paired ?? false,
+  });
+  devicesPanel.render({
+    available: liveAvailable,
+    paired: info?.paired ?? false,
+    name: info?.name ?? defaultDeviceName(),
+    others: info?.others ?? [],
+    peers: info?.peers ?? 0,
+    peersLinked: info?.peersLinked ?? 0,
   });
 }
 
@@ -1160,29 +1192,37 @@ async function stopLivePage(): Promise<void> {
 }
 
 /** Makes this device ready for another of the person's devices to pair. */
-async function startPairing(): Promise<void> {
-  if (!(await reachLive()) || !space) return;
+/** What this device is called until the person names it. */
+function defaultDeviceName(): string {
+  if (isIos) return /iPhone/.test(navigator.userAgent) ? "iPhone" : "iPad";
+  if (!isTauri) return "Browser";
+  return isMac ? "Mac" : "Computer";
+}
+
+async function reachSpace(): Promise<SpaceSync> {
+  if (!(await reachLive()) || !space) throw new Error("The sync service is not answering.");
+  return space;
+}
+
+async function offerPairing(): Promise<{ code: string; seconds: number }> {
+  const sync = await reachSpace();
   if (paneWriter !== null) flushPaneSync();
   await flushCurrentPage();
-  await space.start();
-  renderLive();
+  return sync.offer(sync.info.name ?? defaultDeviceName());
 }
 
-async function addLivePeer(code: string): Promise<void> {
-  if (!(await reachLive()) || !space) return;
-  await space.addPeer(code);
-  renderLive();
-}
-
-async function joinPairing(code: string): Promise<void> {
-  if (!(await reachLive()) || !space) return;
+async function joinPairing(code: string, onNumber: (number: string) => void): Promise<void> {
+  const sync = await reachSpace();
   if (paneWriter !== null) flushPaneSync();
   await flushCurrentPage();
   // The open page may be on a list this device is about to leave.
   detachLive();
-  await space.join(code);
-  await refreshPages();
-  void attachLive();
+  try {
+    await sync.join(code, sync.info.name ?? defaultDeviceName(), onNumber);
+  } finally {
+    await refreshPages();
+    void attachLive();
+  }
 }
 
 /** A journal can't be shared; an ordinary page holding the day can. */
@@ -1941,9 +1981,7 @@ function bindShell(): void {
     onShare: shareLivePage,
     onJoin: joinLivePage,
     onStop: stopLivePage,
-    onPair: startPairing,
-    onPairJoin: joinPairing,
-    onPeerAdd: addLivePeer,
+    onDevices: () => openSettings("devices"),
     onCopyDay: copyJournalDayToPage,
   });
   const known = knownLiveLink();
@@ -2449,10 +2487,10 @@ async function toggleAgendaDone(item: AgendaItem, done: boolean): Promise<void> 
   }
 }
 
-function openSettings(): void {
+function openSettings(section?: string): void {
   if (agendaOpen) closeAgendaView();
   settingsOpen = true;
-  settings.open();
+  settings.open(section);
   app.dataset.settings = "open";
   settingsButton.setAttribute("aria-pressed", "true");
   applyLayout();

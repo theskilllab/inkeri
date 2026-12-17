@@ -20,6 +20,12 @@ export interface LiveEvent {
   page?: string;
   version?: string;
   peers?: number;
+  /** Of a device being added: see `crates/p2p/src/pair.rs`. */
+  device?: string;
+  name?: string;
+  number?: string;
+  ok?: boolean;
+  error?: string;
 }
 
 /** A way to reach the hub. */

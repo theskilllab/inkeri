@@ -104,12 +104,43 @@ const sameContents = (a, b) => async () =>
   JSON.stringify(Object.entries(await contents(a.store)).sort()) ===
   JSON.stringify(Object.entries(await contents(b.store)).sort());
 
+/** `b` asks to be let in with `a`'s code, and the person on `a` says yes. */
 async function pair(a, b) {
-  const started = await a.space.start();
-  assert.equal(started.paired, true);
-  const joined = await b.space.join(started.code);
+  const offer = await a.space.offer("Desk");
+  const stop = a.link.onEvent((event) => {
+    if (event.event === "pair-ask") void a.space.answer(event.device, true);
+  });
+  const joined = await b.space.join(offer.code, "Pocket");
+  stop();
   assert.equal(joined.paired, true);
 }
+
+test("a device that is refused, or gives up, is not paired", async () => {
+  const a = await device();
+  const b = await device({ seed: [{ source: "#+TITLE: Mine\n" }] });
+  let answer = false;
+  const asks = [];
+  a.link.onEvent((event) => {
+    if (event.event !== "pair-ask") return;
+    asks.push(event);
+    if (answer !== null) void a.space.answer(event.device, answer);
+  });
+  const numbers = [];
+  const refused = await a.space.offer("Desk");
+  await assert.rejects(b.space.join(refused.code, "Pocket", (number) => numbers.push(number)), /did not add/);
+  assert.equal(asks[0].name, "Pocket");
+  assert.deepEqual(numbers, [asks[0].number]);
+  // The same code does not work a second time.
+  await assert.rejects(b.space.join(refused.code, "Pocket"), /used already/);
+  answer = null;
+  const left = await a.space.offer("Desk");
+  await assert.rejects(
+    b.space.join(left.code, "Pocket", () => void b.space.leave()),
+    /cancelled/,
+  );
+  assert.equal(b.space.info.paired, false);
+  assert.deepEqual(Object.keys(await contents(b.store)), ["Mine"]);
+});
 
 test("pairing brings each device's pages to the other", async () => {
   const a = await device({ seed: [{ source: "#+TITLE: Plans\n\n* TODO Ship\n" }] });

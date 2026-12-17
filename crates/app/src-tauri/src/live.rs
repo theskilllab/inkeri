@@ -116,7 +116,7 @@ mod tests {
         assert_eq!(answer("open").unwrap()["live"], false);
         // Asked for by the user: these need the node.
         assert!(answer("info").is_none());
-        assert!(answer("space-join").is_none());
+        assert!(answer("pair-join").is_none());
 
         // A paired device, and one with a shared page, must reach the others.
         std::fs::write(directory.join("space.json"), "{}").unwrap();

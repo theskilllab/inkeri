@@ -124,6 +124,48 @@ const closePanel = async (page) => {
   if (await page.locator("#live-panel").isVisible()) await page.click("#toggle-live");
 };
 
+// Pairing is in Settings → Devices.
+const openDevices = async (page) => {
+  if (await page.locator("#settings-view").isHidden()) {
+    // On a phone the sidebar with the settings button is out of sight.
+    if (page.viewportSize().width > 500) await page.click("#settings-button");
+    else {
+      await openPanel(page);
+      await page.click("#live-devices");
+    }
+  }
+  await page.click(".settings-nav-item[data-section=devices]");
+};
+const closeSettings = (page) => page.click(".settings-close");
+const picture = async (page, name) => {
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+};
+/** Pairs through the screens; returns the numbers each device showed. */
+async function pair(from, to, shot = "") {
+  await openDevices(from);
+  await from.click("#devices-offer");
+  const code = await from.locator("#devices-code").inputValue();
+  if (shot) await picture(from, `${shot}-code`);
+  await openDevices(to);
+  if (shot) await picture(to, `${shot}-start`);
+  await to.fill("#devices-join", code);
+  await to.click("#devices-join-send");
+  const numbers = [
+    await from.locator("#devices-number").innerText(),
+    await to.locator(".devices-number").innerText(),
+  ];
+  if (shot) {
+    await picture(from, `${shot}-ask`);
+    await picture(to, `${shot}-wait`);
+  }
+  await from.click("#devices-allow");
+  await to.waitForSelector(".devices-other .devices-state[data-linked=true]", { timeout: 20_000 });
+  if (shot) await picture(to, `${shot}-paired`);
+  await closeSettings(from);
+  await closeSettings(to);
+  return { code, numbers };
+}
+
 try {
   const hubA = await startHub(firstPort);
   const hubB = await startHub(firstPort + 1);
@@ -145,6 +187,9 @@ try {
   for (const [page, title] of [[a, "Garden"], [b, "Shed"]]) {
     await page.click("#new-page");
     await page.waitForFunction(() => document.querySelector("#canonical").value.includes("#+TITLE: Untitled"));
+    // A new page takes the cursor a frame later. Filling the panel before
+    // that could have the text end up in the editor.
+    await page.waitForFunction(() => document.activeElement?.closest(".odoc"));
     await page.fill("#canonical", `#+TITLE: ${title}\n`);
     await page.waitForFunction(
       (wanted) => [...document.querySelectorAll("#pages-list .page-title")].some((node) => node.textContent.trim() === wanted),
@@ -160,18 +205,16 @@ try {
   check("a journal day offers no share button", (await a.locator("#live-share").count()) === 0);
   check("a journal day offers a copy instead", (await a.locator("#live-copy-day").count()) === 1);
 
-  // Pair: A shows a code, B enters it.
-  await a.click("#live-pair");
-  await a.waitForSelector("#live-pair-code");
-  const code = await a.locator("#live-pair-code").inputValue();
-  check("pairing gives a code", /^[0-9a-f]{64}@.+:[0-9a-f]+$/.test(code), code);
-  await closePanel(a);
-  await openPanel(b);
-  await b.fill("#live-pair-join-code", code);
-  await b.click("#live-pair-join");
-  await b.waitForSelector("#live-pair-code", { timeout: 20_000 });
+  check("the Live panel has no pairing code", (await a.locator("#live-panel input").count()) === 1);
+  await a.click("#live-devices");
+  check("it leads to the device settings", (await a.locator(".settings-title").innerText()) === "Devices");
+  await closeSettings(a);
+
+  // Pair: A shows a code, B enters it, A confirms.
+  const { code, numbers } = await pair(a, b, "wide");
+  check("the pairing code is marked as one", code.startsWith("inkeri:pair:"), code);
+  check("both devices show the same number", /^\d{3} \d{3}$/.test(numbers[0]) && numbers[0] === numbers[1], numbers.join(" / "));
   check("the second device is paired", true);
-  await closePanel(b);
 
   // The journal both wrote, open in both editors, becomes one day.
   await waitSource(a, "* Evening on B", 15_000);
@@ -302,39 +345,59 @@ try {
     });
     keeper.on("exit", () => reject(new Error("the peer stopped before it gave its code")));
   });
-  await openPanel(a);
-  check("a paired device offers to add an always-on peer", (await a.locator("#live-peer-status").innerText()).includes("when they are on at the same time"));
-  await a.fill("#live-peer-add-code", peerCode);
-  await a.click("#live-peer-add");
+  await openDevices(a);
+  check("a paired device offers to add an always-on peer", (await a.locator("#devices-peer-status").innerText()).includes("open at the same time"));
+  await a.fill("#devices-peer", peerCode);
+  await a.click("#devices-peer-send");
   const peerStatus = (page) =>
     page.waitForFunction(
-      () => document.querySelector("#live-peer-status")?.textContent.startsWith("1 always-on peer; 1 connected"),
+      () => document.querySelector("#devices-peer-status")?.textContent.startsWith("1 always-on peer; 1 connected"),
       null,
       { timeout: 15_000 },
     );
   await peerStatus(a);
   check("the device that added the peer is connected to it", true);
-  await closePanel(a);
-  await openPanel(b);
+  check("the peer's code is not left in its field", (await a.locator("#devices-peer").inputValue()) === "");
+  await openDevices(b);
   await peerStatus(b);
   check("the other device found the peer by itself", true);
-  await closePanel(b);
+
+  // A name given on one device shows on the other, and what is being typed
+  // there stays while the list is drawn again.
+  await b.fill("#devices-peer", "half a co");
+  await a.fill("#devices-name", "Desk by the window");
+  await a.click("#devices-name-send");
+  await b.waitForFunction(() => document.querySelector(".devices-other")?.textContent.includes("Desk by the window"), null, { timeout: 10_000 });
+  check("a renamed device shows its name on the other", true);
+  check("typing is kept when the list changes", (await b.locator("#devices-peer").inputValue()) === "half a co");
+  await picture(a, "wide-devices");
+  await closeSettings(a);
+  await closeSettings(b);
+
+  // A code that is taken back, and a device that is not let in.
+  const z = await openApp((await startHub(firstPort + 8)).port, "z");
+  const y = await openApp((await startHub(firstPort + 9)).port, "y");
+  await openDevices(z);
+  await z.click("#devices-offer");
+  const stale = await z.locator("#devices-code").inputValue();
+  await closeSettings(z);
+  await openDevices(y);
+  await y.fill("#devices-join", stale);
+  await y.click("#devices-join-send");
+  await y.waitForSelector(".settings-error[data-kind=error]");
+  check("a code no longer works once Settings is closed", (await y.locator(".settings-error").innerText()).includes("show a new one"), await y.locator(".settings-error").innerText());
+  await openDevices(z);
+  await z.click("#devices-offer");
+  await y.fill("#devices-join", await z.locator("#devices-code").inputValue());
+  await y.click("#devices-join-send");
+  await z.click("#devices-deny");
+  await y.waitForSelector(".settings-error[data-kind=error]");
+  check("a device that is not let in is told so", (await y.locator(".settings-error").innerText()).includes("did not add"), await y.locator(".settings-error").innerText());
+  check("and is not paired", (await y.locator(".devices-other").count()) === 0);
 
   // A device that shows an empty today is paired with one that has written
   // in it. An empty day is a draft without a page, and what arrives must
   // take its place, not be overwritten by it.
-  const pair = async (from, to) => {
-    await openPanel(from);
-    await from.click("#live-pair");
-    await from.waitForSelector("#live-pair-code");
-    const shown = await from.locator("#live-pair-code").inputValue();
-    await closePanel(from);
-    await openPanel(to);
-    await to.fill("#live-pair-join-code", shown);
-    await to.click("#live-pair-join");
-    await to.waitForSelector("#live-pair-code", { timeout: 20_000 });
-    await closePanel(to);
-  };
   const shows = (page, text) => waitSource(page, text, 8000).then(() => true, () => false);
   const c = await openApp((await startHub(firstPort + 2)).port, "c");
   const d = await openApp((await startHub(firstPort + 3)).port, "d");
@@ -366,16 +429,9 @@ try {
     return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
   });
   check("the panel fits on a phone", fits);
-  if (process.env.SHOT) await f.screenshot({ path: process.env.SHOT });
   await closePanel(f);
-  await pair(e, f);
+  await pair(e, f, "phone");
   check("a phone can be paired", true);
-  if (process.env.SHOT) {
-    await openPanel(f);
-    await f.waitForTimeout(800);
-    await f.screenshot({ path: process.env.SHOT.replace(".png", "-paired.png") });
-    await closePanel(f);
-  }
   await f.setViewportSize(wide);
   await f.click("#toggle-source");
   await typeAtEnd(e, "\n* First on E");
@@ -398,6 +454,21 @@ try {
 } catch (error) {
   failed += 1;
   console.log(`FAIL (exception) ${error?.stack ?? error}`);
+  for (const context of browser.contexts()) {
+    for (const page of context.pages()) {
+      const state = await page
+        .evaluate(() => ({
+          source: document.querySelector("#canonical")?.value,
+          editor: document.querySelector("#editor .odoc")?.innerText,
+          titles: [...document.querySelectorAll("#pages-list .page-title")].map((node) => node.textContent),
+          focus: document.activeElement?.id || document.activeElement?.className,
+          status: document.querySelector("#status")?.dataset.state,
+          devices: document.querySelector(".devices")?.innerText,
+        }))
+        .catch((reason) => String(reason));
+      console.log(`  ${page.url()} ${JSON.stringify(state)}`);
+    }
+  }
   if (errors.length) console.log(`page errors: ${errors.join(" | ")}`);
 } finally {
   await browser.close();

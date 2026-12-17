@@ -20,6 +20,7 @@ use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
 use tokio::sync::{mpsc, watch};
 
 use crate::note::{Note, NoteError, Spliced};
+use crate::pair;
 
 /// The protocol name devices use to find this service on each other.
 pub const ALPN: &[u8] = b"inkeri/note-sync/1";
@@ -338,16 +339,29 @@ impl Node {
         key: SecretKey,
         port: Option<u16>,
     ) -> Result<Self, PeerError> {
+        Self::spawn_with(reach, key, port, None).await
+    }
+
+    /// [`Node::spawn_on`] that also lets new devices ask at `door`.
+    pub(crate) async fn spawn_with(
+        reach: Reach,
+        key: SecretKey,
+        port: Option<u16>,
+        door: Option<pair::Door>,
+    ) -> Result<Self, PeerError> {
         let endpoint = bind(reach, key, port).await?;
+        let host = endpoint.id();
         let notes = Arc::new(Notes::default());
-        let router = Router::builder(endpoint)
-            .accept(
-                ALPN,
-                Handler {
-                    notes: notes.clone(),
-                },
-            )
-            .spawn();
+        let mut router = Router::builder(endpoint).accept(
+            ALPN,
+            Handler {
+                notes: notes.clone(),
+            },
+        );
+        if let Some(door) = door {
+            router = router.accept(pair::ALPN, pair::Handler { door, host });
+        }
+        let router = router.spawn();
         Ok(Self {
             notes,
             dialled: Arc::default(),

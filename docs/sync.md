@@ -37,8 +37,20 @@ that already have them.
 
 Paired devices hold one list, the *space*: your pages, your devices and your
 always-on peers. The list is a note like any other, and its random name is the
-*pairing secret*. A pairing code is a device's address plus that secret, so
-**a pairing code gives access to everything**.
+*pairing secret*. **A device that has it gets everything**, so it is never shown
+and is not part of a pairing code.
+
+Adding a device (`pair.rs`):
+
+1. A paired device makes a code holding its address and a random token, good for
+   one use and five minutes, and shows it as a QR code.
+2. The new device connects to that address with the token and gives its name.
+   Connections are encrypted to the address in the code, so the new device knows
+   it has reached the one that showed it.
+3. Both show a six-digit number made from the two devices' keys and the token.
+   Someone else who used the code first shows another number.
+4. Once the person confirms on the first device, it sends the pairing secret.
+
 
 - Every page on the list syncs between all devices on it, new pages included.
 - A journal day's name is made from the pairing secret and the date, so the same

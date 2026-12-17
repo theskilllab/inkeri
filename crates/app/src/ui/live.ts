@@ -1,6 +1,7 @@
-// The "Live" button and its panel: pair your own devices, share the open
-// page with someone else, or join a page they shared. The logic is in
-// `main.ts`; this file only draws what it is told and reports clicks.
+// The "Live" button and its panel, which is about the open page: whether it
+// syncs, sharing it with someone else, or joining a page they shared. Adding
+// one's own devices is in Settings (`devices.ts`). The logic is in `main.ts`;
+// this file only draws what it is told and reports clicks.
 
 import { create } from "./dom";
 
@@ -19,15 +20,8 @@ export interface LivePanelModel {
     /** Synced with the person's own devices, not only shared by code. */
     personal: boolean;
   } | null;
-  space: {
-    paired: boolean;
-    code: string;
-    devices: number;
-    linked: number;
-    /** Always-on peers, and how many are connected now. */
-    peers: number;
-    peersLinked: number;
-  };
+  /** This device is paired with others of the same person. */
+  paired: boolean;
 }
 
 export interface LivePanelActions {
@@ -36,12 +30,8 @@ export interface LivePanelActions {
   onShare(): Promise<void>;
   onJoin(code: string): Promise<void>;
   onStop(): Promise<void>;
-  /** Make this device ready for another to pair with. */
-  onPair(): Promise<void>;
-  /** Pair with the device that showed `code`. */
-  onPairJoin(code: string): Promise<void>;
-  /** Start using the always-on peer that printed `code`. */
-  onPeerAdd(code: string): Promise<void>;
+  /** Show the settings where devices are paired. */
+  onDevices(): void;
   /** Copy the open journal day to an ordinary page. */
   onCopyDay(): Promise<void>;
 }
@@ -68,7 +58,7 @@ export function createLivePanel(button: HTMLButtonElement, actions: LivePanelAct
     hasPage: false,
     journal: false,
     share: null,
-    space: { paired: false, code: "", devices: 0, linked: 0, peers: 0, peersLinked: 0 },
+    paired: false,
   };
   let working = false;
   let problem = "";
@@ -213,67 +203,14 @@ export function createLivePanel(button: HTMLButtonElement, actions: LivePanelAct
   }
 
   function drawDevices(): void {
-    const space = model.space;
-    panel.append(create("h3", "live-heading", "My devices"));
-    if (space.paired) {
-      panel.append(
-        create(
-          "p",
-          "live-text",
-          space.devices === 0
-            ? "This device is ready to pair. No other device has joined yet."
-            : `Paired with ${count(space.devices, "other device", "other devices")}; ${space.linked} connected now. All your pages and journal days sync between them.`,
-        ),
-        create("p", "live-text", "To add a device, enter this code on it:"),
-        codeRow("live-pair-code", space.code, "Pairing code"),
-        create(
-          "p",
-          "live-hint",
-          "Keep this code to yourself: a device that has it gets all your pages and your journal.",
-        ),
-      );
-      drawPeers();
-      return;
-    }
-    panel.append(
-      create(
-        "p",
-        "live-text",
-        "Pair your devices to keep all your pages and your journal the same on each.",
-      ),
-    );
-    const start = create("button", "ghost", "Show a pairing code");
-    start.id = "live-pair";
-    start.type = "button";
-    start.disabled = working;
-    start.addEventListener("click", () => void run(actions.onPair));
-    panel.append(
-      start,
-      create("p", "live-text", "Or enter the code another of your devices shows:"),
-      codeForm("live-pair-join", "Paste a pairing code", "Pair", "Pairing…", actions.onPairJoin),
-    );
-  }
-
-  function drawPeers(): void {
-    const space = model.space;
-    panel.append(create("h3", "live-heading", "Always-on peer"));
-    const status = create(
-      "p",
-      "live-text",
-      space.peers === 0
-        ? "Your devices sync when they are on at the same time. An always-on peer keeps changes for the ones that are off."
-        : `${count(space.peers, "always-on peer", "always-on peers")}; ${space.peersLinked} connected now. Changes wait there for devices that are off.`,
-    );
-    status.id = "live-peer-status";
-    panel.append(
-      status,
-      codeForm("live-peer-add", "Paste the peer's code", "Add", "Adding…", actions.onPeerAdd),
-      create(
-        "p",
-        "live-hint",
-        "Notes are encrypted on your devices before they are left with a peer. It cannot read them.",
-      ),
-    );
+    const open = create("button", "ghost", model.paired ? "Manage my devices" : "Pair my devices");
+    open.id = "live-devices";
+    open.type = "button";
+    open.addEventListener("click", () => {
+      close();
+      actions.onDevices();
+    });
+    panel.append(create("h3", "live-heading", "My devices"), open);
   }
 
   function draw(): void {

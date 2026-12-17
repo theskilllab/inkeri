@@ -4,8 +4,8 @@
 #
 #   1. docker compose up -d
 #   2. docker compose logs      # prints the peer's code
-#   3. On one of your paired devices, open Live and enter the code under
-#      "Always-on peer". Your other devices learn of the peer by themselves.
+#   3. On one of your paired devices, open Settings, Devices and enter the
+#      code under "Always-on peer". Your other devices learn of the peer by themselves.
 
 # Names the container and the volume, whatever this folder is called.
 name: inkeri
