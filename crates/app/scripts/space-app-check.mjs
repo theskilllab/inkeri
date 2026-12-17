@@ -306,13 +306,13 @@ try {
   await picture(a, "sync-settings");
   await a.fill("#devices-relay", "not a relay");
   await a.click("#devices-relay-send");
-  check("an address that is none is refused", (await a.locator(".devices .settings-error").innerText()).includes("relay.example.com"));
+  check("an address that is none is refused", (await a.locator(".devices .settings-error").innerText()) === "that is not a relay address; it looks like relay.example.com", await a.locator(".devices .settings-error").innerText());
   await a.fill("#devices-relay", "relay.example.com");
   await a.click("#devices-relay-send");
-  await a.waitForFunction(() => document.querySelector("#devices-relay-state").textContent.startsWith("relay.example.com"));
+  await a.waitForFunction(() => document.querySelector("#devices-relay-state").textContent === "relay.example.com · Not connected");
   await a.fill("#devices-relay", "");
   await a.click("#devices-relay-send");
-  await a.waitForFunction(() => document.querySelector("#devices-relay-state").textContent.startsWith("Public relays"));
+  await a.waitForFunction(() => document.querySelector("#devices-relay-state").textContent === "Public relays · Not connected");
   check("one's own relay can be set and unset", true);
   await closeSettings(a);
   await waitSource(b, "- [ ] while offline", 15_000);
