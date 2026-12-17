@@ -104,14 +104,27 @@ GitHub plan, and Mac runners are billed there; both are free in a public one.
 2. Tag it: `git tag v0.1.0 && git push origin v0.1.0`. To build without a tag,
    start **testflight** from the Actions page, where you can also pick one app
    or only build without uploading.
-3. Apple processes a build for some minutes. The first time, and for each new
-   build, App Store Connect shows **Missing Compliance**: answer its question
-   about encryption. Inkeri encrypts notes with standard, published algorithms
-   that are not the ones built into Apple's systems. The question is left to a
-   person on purpose, since the answer is a legal statement. Once you know it, you
-   can record it as `ITSAppUsesNonExemptEncryption` in `Info.plist`.
+3. Apple processes a build for some minutes. It does not ask about encryption:
+   `Info.plist` answers that, see below.
 4. Install or update from the TestFlight app on the Mac and the iPad. A build
    stops working after 90 days.
+
+## The encryption question
+
+Inkeri encrypts notes with standard, published algorithms that are not the ones
+built into Apple's systems. Apple wants no documents for that **unless the app is
+offered in France**. So `Info.plist` sets `ITSAppUsesNonExemptEncryption` to
+`false`, which means "none that needs documents", not "no encryption". This is a
+legal statement by whoever publishes the app.
+
+- **Keep France out of the countries** under Pricing and Availability as long as
+  it is `false`.
+- **To offer it in France,** file a declaration with ANSSI and upload it to App
+  Store Connect. Then set the key to `true` and add the code Apple gives you as
+  `ITSEncryptionExportComplianceCode`.
+- **Proprietary encryption** would change the answer as well.
+- Apple notes that a yearly self-classification report to the US government may
+  be due all the same. Check this before a public release.
 
 ## Moving notes into the TestFlight app
 
