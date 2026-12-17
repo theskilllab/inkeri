@@ -19,11 +19,43 @@ const EMPTY: Record<string, string> = {
   item: "odoc-empty",
 };
 
+/**
+ * The empty lines files have between the title and the text. The title has
+ * room below it already, so they are not shown while the caret is elsewhere.
+ * On a page without any text they are where one starts to write.
+ */
+function leadingBlanks(doc: PMNode): Set<number> {
+  const blanks = new Set<number>();
+  let title = false;
+  for (let index = 0; index < doc.childCount; index += 1) {
+    const node = doc.child(index);
+    if (node.type.name === "keyword" && node.attrs.key === "TITLE") title = true;
+    else if (node.type.name === "paragraph" && node.content.size === 0) {
+      if (title) blanks.add(index);
+    } else if (!isMetadata(node)) return blanks;
+  }
+  return new Set();
+}
+
 function build(doc: PMNode): DecorationSet {
   const decorations: Decoration[] = [];
+  const lead = leadingBlanks(doc);
+  // Tags stand with the dates under a heading when it has any.
+  let tagsBelow: string[] = [];
   // Level of the heading the current line sits under (0 before the first).
   let depth = 0;
-  doc.forEach((node, offset) => {
+  doc.forEach((node, offset, index) => {
+    if (lead.has(index)) {
+      decorations.push(Decoration.node(offset, offset + node.nodeSize, { class: "odoc-lead" }));
+    }
+    if (node.type.name === "planning" && tagsBelow.length > 0) {
+      decorations.push(
+        Decoration.node(offset, offset + node.nodeSize, {
+          "data-tags": tagsBelow.map((tag) => `:${tag}:`).join(" "),
+        }),
+      );
+    }
+    tagsBelow = [];
     // Not part of how the node itself is drawn: an element is kept while text
     // is typed into it, so a class set there would outlive the empty line.
     if (node.content.size === 0 && EMPTY[node.type.name]) {
@@ -55,6 +87,12 @@ function build(doc: PMNode): DecorationSet {
       );
     }
     if (node.attrs.tags.length === 0) return;
+    if (doc.maybeChild(index + 1)?.type.name === "planning") {
+      tagsBelow = node.attrs.tags as string[];
+      decorations.push(
+        Decoration.node(offset, offset + node.nodeSize, { class: "odoc-tags-below" }),
+      );
+    }
     const kept = text.trimEnd().length;
     if (text.length - kept < 2) return;
     const end = offset + 1 + node.content.size;

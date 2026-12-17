@@ -536,6 +536,7 @@ async function main() {
       })),
       deeper: document.querySelector(".map-deeper")?.textContent ?? "",
       agenda: [...document.querySelectorAll(".map-agenda-row")].map((row) => row.textContent),
+      agendaDay: document.querySelector(".map-agenda-row .day-chip")?.title ?? "",
     }))()`);
     check(
       "File map panel opens from the centre bar",
@@ -566,9 +567,9 @@ async function main() {
     );
     check(
       "File map has an Agenda on this page section",
-      mapState.agenda.length === 2 &&
-        mapState.agenda.some((row) => row.includes("2026-11-04")) &&
-        mapState.agenda.some((row) => row.includes("2026-11-06")),
+      mapState.agenda.length === 1 &&
+        mapState.agenda[0].startsWith("NEXTOrder seeds") &&
+        mapState.agendaDay === "Wednesday 4 November 2026",
       JSON.stringify(mapState.agenda),
     );
     check(
@@ -752,10 +753,10 @@ async function main() {
       };
     })()`);
     check(
-      "iPad landscape keeps the open pane as a 380 px overlay",
+      "iPad landscape keeps the open pane as a 440 px overlay",
       overlay.dock === "false" &&
         overlay.position === "fixed" &&
-        overlay.width === "380px" &&
+        overlay.width === "440px" &&
         overlay.scrimHidden === false,
       JSON.stringify(overlay),
     );

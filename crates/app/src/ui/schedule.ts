@@ -77,11 +77,11 @@ export function openSchedule(options: ScheduleOptions): void {
     popover.setAttribute("aria-describedby", "schedule-notice");
   }
 
-  const segment = create("div", "schedule-segment");
+  const segment = create("div", "segmented schedule-segment");
   segment.setAttribute("role", "group");
   segment.setAttribute("aria-label", "Date kind");
-  const scheduledButton = create("button", "schedule-segment-button", "Scheduled");
-  const deadlineButton = create("button", "schedule-segment-button", "Deadline");
+  const scheduledButton = create("button", "segment", "Scheduled");
+  const deadlineButton = create("button", "segment", "Deadline");
   for (const button of [scheduledButton, deadlineButton]) {
     button.type = "button";
     button.setAttribute("aria-pressed", "false");
@@ -124,11 +124,11 @@ export function openSchedule(options: ScheduleOptions): void {
   popover.append(quick);
 
   const footer = create("div", "schedule-footer");
-  const cancel = create("button", "schedule-cancel", "Cancel");
+  const cancel = create("button", "ghost schedule-cancel", "Cancel");
   cancel.type = "button";
   const primary = create(
     "button",
-    "schedule-primary",
+    "primary schedule-primary",
     options.confirm ?? { line: "Schedule", heading: "Save", date: "Insert" }[options.mode],
   );
   primary.type = "button";

@@ -1,5 +1,6 @@
 import type { ImportPlan, ImportResult } from "../import";
 import { create } from "./dom";
+import { icon } from "./icons";
 import type { TextSize, ThemeMode } from "./state";
 
 function plural(count: number, noun: string): string {
@@ -469,7 +470,7 @@ export function initSettings(
     close.type = "button";
     close.setAttribute("aria-label", "Close settings");
     close.title = "Close settings · Esc";
-    close.append(create("span", "close-glyph", "×"));
+    close.append(icon("close"));
     close.addEventListener("click", () => callbacks.onClose());
     head.append(heading, saved, close);
     content.append(head);

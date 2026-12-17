@@ -1952,7 +1952,8 @@ function renderMonthCalendar(): HTMLElement {
   const first = new Date(year, month - 1, 1);
   const offset = (first.getDay() + 6) % 7;
   const daysInMonth = new Date(year, month, 0).getDate();
-  for (let cell = 0; cell < 42; cell += 1) {
+  const cells = Math.ceil((offset + daysInMonth) / 7) * 7;
+  for (let cell = 0; cell < cells; cell += 1) {
     const day = cell - offset + 1;
     if (day < 1 || day > daysInMonth) {
       const blank = create("span", "month-day month-day-blank");
@@ -2327,6 +2328,9 @@ function bindShell(): void {
   window.addEventListener("resize", () => {
     applyLayout();
   });
+
+  // WebKit on iOS only marks what is touched as `:active` when someone listens.
+  if (isIos) document.addEventListener("touchstart", () => undefined, { passive: true });
 
   followVisibleArea(() => {
     const focused = document.activeElement;

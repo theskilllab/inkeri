@@ -187,6 +187,10 @@ async function phone() {
   await page.waitForSelector("#editor .odoc", { state: "visible" });
   const edge = () =>
     page.evaluate(() => Math.round(window.innerHeight - document.querySelector("#format-bar").getBoundingClientRect().bottom));
+  const inside = await page.evaluate(() =>
+    [...document.querySelectorAll(".odoc-planning, .odoc-chip, .odoc-h")].every((node) => node.getBoundingClientRect().right <= innerWidth),
+  );
+  check("headings and their dates fit the screen", inside);
   check("the formatting bar is at the bottom", (await edge()) === 0, String(await edge()));
 
   // What is seen, and where things are in it.
@@ -489,6 +493,42 @@ try {
   await page.locator("#agenda .agenda-title", { hasText: "Dig over" }).click();
   await opened("Beds");
   check("the sidebar agenda opens its page", true);
+
+  // A day in the text is enough to have a task in the list once.
+  const day = await page.evaluate(() => {
+    const date = new Date(Date.now() + 2 * 86_400_000);
+    return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+  });
+  await importPage("c.org", `#+TITLE: Shopping\n\nFirst line.\n* TODO Fetch the order :town:\nReady on <${day}>.\n* TODO Find a ladder :town:\n`);
+  await page.click("#agenda-full-view");
+  await page.locator("#agenda-view .agenda-title", { hasText: "Find a ladder" }).waitFor();
+  check("a task with a date in its text is listed once", (await page.locator("#agenda-view .agenda-title", { hasText: "Fetch the order" }).count()) === 1);
+  await page.click("#agenda-full-view");
+  const underTitle = () =>
+    page.evaluate(() => {
+      const title = document.querySelector('.odoc-meta-line[data-key="TITLE"]').getBoundingClientRect();
+      const line = [...document.querySelectorAll(".odoc-p")].find((node) => node.textContent === "First line.");
+      return Math.round(line.getBoundingClientRect().top - title.bottom);
+    });
+  check("the empty line under the title takes no room", (await underTitle()) === 16, String(await underTitle()));
+  await page.locator('.odoc-meta-line[data-key="TITLE"] .odoc-meta-text').click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Typed");
+  await page.waitForFunction(() => document.querySelector("#canonical").value.startsWith("#+TITLE: Shopping\nTyped\n\nFirst line."));
+  check("Enter in the title still starts a line there", await page.locator(".odoc-p", { hasText: "Typed" }).isVisible());
+  // Focus is shown on every kind of button and field.
+  await page.locator(".odoc-h-text").first().click();
+  await page.click("[data-format=schedule]");
+  const rings = await page.evaluate(() =>
+    [...document.querySelectorAll(".schedule-popover :is(button, input)")].map((node) => {
+      node.focus({ focusVisible: true });
+      const { outlineStyle, outlineWidth } = getComputedStyle(node);
+      return `${outlineStyle} ${outlineWidth}`;
+    }),
+  );
+  check("focus shows everywhere in the schedule picker", rings.length > 5 && rings.every((ring) => ring === "solid 2px"), rings.join());
+  await page.keyboard.press("Escape");
 
   // The toolbar beside selected text
   const bar = page.locator(".selection-bar");

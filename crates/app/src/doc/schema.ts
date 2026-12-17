@@ -486,7 +486,7 @@ export const OrgLink = Mark.create({
     return [
       "a",
       {
-        class: "odoc-link",
+        class: /^[a-z][a-z0-9+.-]*:/i.test(target) && !/^id:/i.test(target) ? "odoc-link" : "odoc-link is-page",
         href: /^[a-z][a-z0-9+.-]*:/i.test(target) ? target : null,
         "data-target": target,
         title: `${target} · Ctrl/⌘-click to open`,
