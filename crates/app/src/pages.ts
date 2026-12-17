@@ -112,8 +112,11 @@ export interface PagesApi {
   openPage(noteId: string): Promise<PageDoc | null>;
   /** `null` until that day is first saved; show the journal template until then. */
   journalPage(date: IsoDate): Promise<PageDoc | null>;
-  /** Make the day's page on the first save; every later call is an ordinary edit. */
-  saveJournal(date: IsoDate, source: string): Promise<PageDoc>;
+  /**
+   * Makes the day's page. A day that has one already is returned as it is:
+   * another device or an import may have made it since the caller looked.
+   */
+  createJournal(date: IsoDate, source: string): Promise<PageDoc>;
   savePage(noteId: string, source: string): Promise<PageDoc>;
   /** Makes a page with an id of its own. */
   createPage(source: string): Promise<PageDoc>;

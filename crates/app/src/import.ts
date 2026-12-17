@@ -325,7 +325,7 @@ export async function previewImport(api: PagesApi, file: Blob): Promise<ImportPl
 
 /**
  * Adds the `new` items. A journal day is checked again right before its write,
- * because `saveJournal` on an existing day is an edit and must never happen here.
+ * so that a day made since the preview counts as left alone.
  * Stops at the first error; re-running the preview skips what was already added.
  */
 export async function applyImport(
@@ -341,7 +341,7 @@ export async function applyImport(
         if ((await api.journalPage(item.journalDate)) !== null) {
           result.leftAlone += 1;
         } else {
-          await api.saveJournal(item.journalDate, item.source);
+          await api.createJournal(item.journalDate, item.source);
           result.added += 1;
         }
       } else {

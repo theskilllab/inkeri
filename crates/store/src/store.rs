@@ -168,15 +168,16 @@ impl PageStore {
         page_where(&conn, "journal_date", &day)
     }
 
-    /// Saves the text of a journal day, making its page on the first save.
-    pub fn save_journal(&self, date: &str, source: &str, now: i64) -> Result<PageDoc> {
+    /// Makes the page of a journal day. A day that has a page already is left
+    /// as it is and returned: the caller did not know its text, so writing
+    /// would destroy it. Editing a day is [`PageStore::save_page`].
+    pub fn create_journal(&self, date: &str, source: &str, now: i64) -> Result<PageDoc> {
         let day = parse_day(date)?.to_string();
         let conn = self.conn()?;
         conn.execute(
             "insert into pages (note_id, source, journal_date, created_at, updated_at) \
              values (?1, ?2, ?3, ?4, ?4) \
-             on conflict (journal_date) do update \
-             set source = excluded.source, updated_at = excluded.updated_at",
+             on conflict (journal_date) do nothing",
             params![Uuid::new_v4().to_string(), source, day, now],
         )?;
         page_where(&conn, "journal_date", &day)?.ok_or(StoreError::NotFound(day))

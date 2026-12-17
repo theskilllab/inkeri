@@ -108,7 +108,7 @@ test("a journal day that appears between preview and import is left alone", asyn
   const api = createMemoryPages();
   const plan = await planImport(api, await zipOf([ZIP[0]]));
   assert.equal(plan.counts.new, 1);
-  await api.saveJournal("2026-11-09", "#+TITLE: 2026-11-09\n\ntyped meanwhile\n");
+  await api.createJournal("2026-11-09", "#+TITLE: 2026-11-09\n\ntyped meanwhile\n");
   const result = await applyImport(api, plan);
   assert.equal(result.added, 0);
   assert.equal(result.leftAlone, 1);

@@ -83,7 +83,7 @@ pub fn run() {
             pages::list_pages,
             pages::open_page,
             pages::journal_page,
-            pages::save_journal,
+            pages::create_journal,
             pages::save_page,
             pages::create_page,
             pages::rename_page,

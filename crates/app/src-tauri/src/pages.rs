@@ -74,13 +74,13 @@ pub async fn journal_page(app: tauri::AppHandle, date: String) -> CommandResult<
 }
 
 #[tauri::command]
-pub async fn save_journal(
+pub async fn create_journal(
     app: tauri::AppHandle,
     date: String,
     source: String,
 ) -> CommandResult<PageDoc> {
     run(app, move |store| {
-        store.save_journal(&date, &source, now_seconds())
+        store.create_journal(&date, &source, now_seconds())
     })
     .await
 }

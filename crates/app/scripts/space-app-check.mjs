@@ -320,6 +320,80 @@ try {
   check("the other device found the peer by itself", true);
   await closePanel(b);
 
+  // A device that shows an empty today is paired with one that has written
+  // in it. An empty day is a draft without a page, and what arrives must
+  // take its place, not be overwritten by it.
+  const pair = async (from, to) => {
+    await openPanel(from);
+    await from.click("#live-pair");
+    await from.waitForSelector("#live-pair-code");
+    const shown = await from.locator("#live-pair-code").inputValue();
+    await closePanel(from);
+    await openPanel(to);
+    await to.fill("#live-pair-join-code", shown);
+    await to.click("#live-pair-join");
+    await to.waitForSelector("#live-pair-code", { timeout: 20_000 });
+    await closePanel(to);
+  };
+  const shows = (page, text) => waitSource(page, text, 8000).then(() => true, () => false);
+  const c = await openApp((await startHub(firstPort + 2)).port, "c");
+  const d = await openApp((await startHub(firstPort + 3)).port, "d");
+  await typeAtEnd(c, "\n* Written on C");
+  await waitSource(c, "* Written on C");
+  await saved(c);
+  await pair(c, d);
+  check("an empty today shows the day that arrives", await shows(d, "* Written on C"), JSON.stringify(await sourceOf(d)));
+  await typeAtEnd(d, "\n* Added on D");
+  check("typing there reaches the first device", await shows(c, "* Added on D"), JSON.stringify(await sourceOf(c)));
+  await c.waitForTimeout(1000);
+  for (const [name, page] of [["first", c], ["second", d]]) {
+    const text = await sourceOf(page);
+    check(`the ${name} device keeps both texts`, text.includes("* Written on C") && text.includes("* Added on D"), JSON.stringify(text));
+  }
+
+  // Paired devices that both show an empty today: one starts writing.
+  const e = await openApp((await startHub(firstPort + 4)).port, "e");
+  const f = await openApp((await startHub(firstPort + 5)).port, "f");
+  // The second is as narrow as a phone: pairing has to be possible there.
+  const wide = f.viewportSize();
+  await f.click("#toggle-source"); // the pane covers the page at this width
+  await f.setViewportSize({ width: 375, height: 667 });
+  check("a phone shows the Live button before anything is synced", await f.locator("#toggle-live").isVisible());
+  await openPanel(f);
+  await f.waitForTimeout(400); // the sidebar slides away
+  const fits = await f.locator("#live-panel").evaluate((panel) => {
+    const box = panel.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+  });
+  check("the panel fits on a phone", fits);
+  if (process.env.SHOT) await f.screenshot({ path: process.env.SHOT });
+  await closePanel(f);
+  await pair(e, f);
+  check("a phone can be paired", true);
+  if (process.env.SHOT) {
+    await openPanel(f);
+    await f.waitForTimeout(800);
+    await f.screenshot({ path: process.env.SHOT.replace(".png", "-paired.png") });
+    await closePanel(f);
+  }
+  await f.setViewportSize(wide);
+  await f.click("#toggle-source");
+  await typeAtEnd(e, "\n* First on E");
+  check("a day begun on one device appears in the other's empty today", await shows(f, "* First on E"), JSON.stringify(await sourceOf(f)));
+  await typeAtEnd(f, "\n* Then on F");
+  check("and can be continued there", await shows(e, "* Then on F"), JSON.stringify(await sourceOf(e)));
+  await e.waitForTimeout(1000);
+  check("with nothing lost", (await sourceOf(e)).includes("* First on E") && (await sourceOf(e)) === (await sourceOf(f)), JSON.stringify([await sourceOf(e), await sourceOf(f)]));
+
+  // Both start writing at the same moment.
+  const g = await openApp((await startHub(firstPort + 6)).port, "g");
+  const h = await openApp((await startHub(firstPort + 7)).port, "h");
+  await pair(g, h);
+  await Promise.all([typeAtEnd(g, "\n* Same time on G"), typeAtEnd(h, "\n* Same time on H")]);
+  const both = (await shows(g, "* Same time on H")) && (await shows(h, "* Same time on G"));
+  await g.waitForTimeout(1000);
+  check("a day begun on both at once keeps both texts", both && (await sourceOf(g)) === (await sourceOf(h)) && (await sourceOf(g)).includes("* Same time on G"), JSON.stringify([await sourceOf(g), await sourceOf(h)]));
+
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (error) {
   failed += 1;

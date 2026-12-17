@@ -183,7 +183,7 @@ test("a journal day first written after pairing lands in the other device's jour
   const a = await device();
   const b = await device();
   await pair(a, b);
-  await a.pages.saveJournal("2026-12-01", `${seedOf("2026-12-01")}* Tuesday\n`);
+  await a.pages.createJournal("2026-12-01", `${seedOf("2026-12-01")}* Tuesday\n`);
   await until(async () => (await b.store.journalPage("2026-12-01")) !== null, "the day on b");
   const row = (await b.store.listPages())[0];
   assert.equal(row.kind, "journal");
@@ -223,7 +223,7 @@ test("a device that lost its pages gets them back from its service", async () =>
   const b = await device();
   await pair(a, b);
   await until(sameContents(a, b), "the page on b");
-  await b.pages.saveJournal("2026-12-02", `${seedOf("2026-12-02")}* On b\n`);
+  await b.pages.createJournal("2026-12-02", `${seedOf("2026-12-02")}* On b\n`);
   await until(async () => (await a.store.listPages()).length === 2, "the journal day on a");
   // b's app restarts with an empty store (a browser reload); its service
   // kept everything.

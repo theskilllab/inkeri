@@ -12,7 +12,7 @@ export function createTauriPages(invoke: InvokeFn): PagesApi {
     listPages: () => invoke("list_pages"),
     openPage: (noteId) => invoke("open_page", { noteId }),
     journalPage: (date) => invoke("journal_page", { date }),
-    saveJournal: (date, source) => invoke("save_journal", { date, source }),
+    createJournal: (date, source) => invoke("create_journal", { date, source }),
     savePage: (noteId, source) => invoke("save_page", { noteId, source }),
     createPage: (source) => invoke("create_page", { source }),
     renamePage: (noteId, title) => invoke("rename_page", { noteId, title }),

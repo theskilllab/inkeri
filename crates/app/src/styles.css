@@ -961,6 +961,11 @@ svg {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  overflow-y: auto;
+}
+
+.live-panel > * {
+  flex: none;
 }
 
 .live-panel[hidden] {
@@ -1029,9 +1034,14 @@ svg {
 }
 
 @media (max-width: 480px) {
-  /* No room for one more control beside the title at this width: the Live
-     button shows only while the page is shared. */
-  .live-button[data-live="off"],
+  /* Little room beside the title at this width: the Live button is only its
+     dot. It stays there when nothing is synced, as the only way to pair. */
+  .live-button {
+    justify-content: center;
+    min-width: 32px;
+  }
+
+  .live-label,
   .save-state[data-state="saved"] {
     display: none;
   }

@@ -328,10 +328,10 @@ export function createMemoryPages(seed: MemoryPageSeed[] = []): PagesApi {
       return page ? doc(page) : null;
     },
 
-    async saveJournal(date, source) {
+    async createJournal(date, source) {
       checkDate(date);
       const existing = pages.get(journalId(date));
-      if (existing) return edit(existing, source);
+      if (existing) return doc(existing);
       return doc(add({ journalDate: date, source }));
     },
 

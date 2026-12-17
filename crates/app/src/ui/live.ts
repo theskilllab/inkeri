@@ -90,7 +90,10 @@ export function createLivePanel(button: HTMLButtonElement, actions: LivePanelAct
   const place = () => {
     const box = button.getBoundingClientRect();
     panel.style.top = `${box.bottom + 6}px`;
-    panel.style.right = `${Math.max(8, window.innerWidth - box.right)}px`;
+    // Under the button, but never past the left edge of a narrow screen.
+    const room = window.innerWidth - panel.offsetWidth - 8;
+    panel.style.right = `${Math.max(8, Math.min(window.innerWidth - box.right, room))}px`;
+    panel.style.maxHeight = `${window.innerHeight - box.bottom - 14}px`;
   };
 
   /** A read-only code with a button that copies it. */

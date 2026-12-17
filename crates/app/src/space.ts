@@ -263,10 +263,16 @@ export class SpaceSync {
           continue;
         }
         const text = String(arrived.text ?? "");
-        const created =
-          entry.kind === "journal" && entry.date
-            ? await this.pages.saveJournal(entry.date, text)
-            : await this.pages.createPage(text);
+        const journal = entry.kind === "journal" ? entry.date : null;
+        const created = journal
+          ? await this.pages.createJournal(journal, text)
+          : await this.pages.createPage(text);
+        if (journal && created.source !== text) {
+          // The day was begun here since the pages were listed.
+          handled.add(created.noteId);
+          changed = (await this.add(created.noteId, "journal", journal)) || changed;
+          continue;
+        }
         const adopted = await this.ask({ op: "space-adopt", page: created.noteId, doc: entry.doc });
         handled.add(created.noteId);
         this.bound.add(created.noteId);
@@ -473,11 +479,10 @@ export class SpaceSync {
         this.saved(doc, previous);
         return doc;
       },
-      saveJournal: async (date, source) => {
-        const existing = this.info.paired ? await pages.journalPage(date) : null;
-        const doc = await pages.saveJournal(date, source);
-        if (existing && this.bound.has(doc.noteId)) this.saved(doc, existing.source);
-        else this.created(doc, "journal", date);
+      createJournal: async (date, source) => {
+        const doc = await pages.createJournal(date, source);
+        // Does nothing for a day that is on the list already.
+        this.created(doc, "journal", date);
         return doc;
       },
       createPage: async (source) => {
