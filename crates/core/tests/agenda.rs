@@ -88,3 +88,37 @@ fn agenda_handles_headings_without_planning() {
     assert_eq!(entries[0].heading.title, "later");
     assert_eq!(open_todos(&document, &keywords).len(), 2);
 }
+
+#[test]
+fn dates_in_titles_and_text_count_but_not_in_code() {
+    let document = Document::parse(
+        "Preamble <2026-12-01 Tue>\n\
+         * Meet <2026-12-02 Wed 10:00>\nSCHEDULED: <2026-12-03 Thu>\n\
+         :PROPERTIES:\n:ID: x\n:END:\n\
+         Text *with <2026-12-04 Fri>* and =<2026-12-05 Sat>= and [2026-12-06 Sun]\n\
+         - item <2026-12-07 Mon>\n\
+         | a | <2026-12-08 Tue> |\n\
+         #+begin_src org\n<2026-12-09 Wed>\n#+end_src\n\
+         #+begin_quote\n<2026-12-10 Thu>\n#+end_quote\n\
+         # <2026-12-11 Fri>\n",
+    );
+    let days: Vec<(AgendaKind, u8)> = agenda(
+        &document,
+        &TodoKeywords::default(),
+        &AgendaOptions::default(),
+    )
+    .iter()
+    .map(|entry| (entry.kind, entry.timestamp.date.day))
+    .collect();
+    assert_eq!(
+        days,
+        vec![
+            (AgendaKind::Timestamp, 2),
+            (AgendaKind::Scheduled, 3),
+            (AgendaKind::Timestamp, 4),
+            (AgendaKind::Timestamp, 7),
+            (AgendaKind::Timestamp, 8),
+            (AgendaKind::Timestamp, 10),
+        ]
+    );
+}

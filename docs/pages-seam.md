@@ -38,7 +38,7 @@ app renders. `setPagesApi(null)` resets.
 | `deletePage(noteId)` | | Deleting an unknown id is not an error. |
 | `journalPage(date)` | `PageDoc \| null` | `date` is `YYYY-MM-DD`. `null` until the day is first saved: show `#+TITLE: <date>` from memory. |
 | `createJournal(date, source)` | `PageDoc` | Makes the day's page. A day that has one already is returned unchanged; edit it with `savePage`. |
-| `agenda({from?, to?, today?, includeClosed?, collapse?, limit?})` | `AgendaItem[]` | Scheduled and deadline entries, inclusive dates. `today` is the local calendar day that places repeaters; `collapse` returns a repeating item once at its next occurrence. |
+| `agenda({from?, to?, today?, includeClosed?, collapse?, limit?})` | `AgendaItem[]` | Scheduled and deadline entries and dates written in a heading's title or text, inclusive dates. `today` is the local calendar day that places repeaters; `collapse` returns a repeating item once at its next occurrence. |
 | `openTodos(limit?, today?)` | `AgendaItem[]` | Open to-do headings; an item with no date has `date: ""`. A repeating item reports its next occurrence. |
 | `recentlyDone(limit?)` | `AgendaItem[]` | DONE headings, newest `CLOSED:` first. Cancelled headings never appear. |
 | `search(query, limit?)` | `SearchHit[]` | Each word is a prefix match; the query is never read as syntax. |
@@ -60,6 +60,10 @@ app renders. `setPagesApi(null)` resets.
   stamp appears once per date; the views merge them into one row and use the
   earlier date for the group. Repeaters are expanded from `today` (or an
   explicit `from`), so an old anchor never shows as overdue.
+- **Dates in the text** (`<2026-12-20 Sun>`, `kind: "timestamp"`) follow org: only
+  active ones, under a heading, not in code. They say when something happens, so
+  they are never overdue. A range is listed on each of its days. `stamp` tells
+  several dates of one heading apart.
 
 ## Where things live
 

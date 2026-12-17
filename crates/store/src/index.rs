@@ -55,6 +55,18 @@ create index headings_idx_deadline
 create index headings_idx_open
     on headings_idx (note_id) where todo_state = 'open';
 
+-- Dates written in a heading's title or text; `ord` counts them.
+create table dates_idx (
+    note_id  text not null,
+    pos      integer not null,
+    ord      integer not null,
+    date     text not null,
+    time     text,
+    repeat   text,
+    end_date text,
+    primary key (note_id, pos, ord)
+);
+
 create table links_idx (
     src_note_id     text not null,
     src_heading_pos integer,
@@ -96,6 +108,12 @@ begin
 end;
 "#;
 
+pub(crate) const DROP_TRIGGERS: &str = "
+drop trigger if exists pages_index_insert;
+drop trigger if exists pages_index_update;
+drop trigger if exists pages_index_delete;
+";
+
 /// The key a title is matched by: trimmed, upper and lower case the same.
 pub(crate) fn fold_title(title: &str) -> String {
     title.trim().to_lowercase()
@@ -131,7 +149,8 @@ impl PageStore {
     #[doc(hidden)]
     pub fn drop_index(&self) -> Result<()> {
         self.conn()?.execute_batch(
-            "delete from pages_idx; delete from headings_idx; delete from links_idx; \
+            "delete from pages_idx; delete from headings_idx; delete from dates_idx; \
+             delete from links_idx; \
              delete from ids_idx; delete from search_idx; \
              insert or ignore into dirty_notes (note_id) select note_id from pages;",
         )?;
@@ -162,6 +181,12 @@ impl PageStore {
                  from headings_idx order by note_id, pos",
             ),
             (
+                "dates",
+                "select note_id||'|'||pos||'|'||ord||'|'||date||'|'||coalesce(time,'-')||'|'|| \
+                 coalesce(repeat,'-')||'|'||coalesce(end_date,'-') \
+                 from dates_idx order by note_id, pos, ord",
+            ),
+            (
                 "links",
                 "select src_note_id||'|'||coalesce(src_heading_pos,-1)||'|'||kind||'|'||target||'|'|| \
                  coalesce(target_key,'-')||'|'||coalesce(description,'-') \
@@ -190,7 +215,7 @@ impl PageStore {
 
 /// Replace one note's derived rows with those of its current local text.
 fn index_note(conn: &Connection, note_id: &str) -> Result<()> {
-    for table in ["pages_idx", "headings_idx", "ids_idx"] {
+    for table in ["pages_idx", "headings_idx", "dates_idx", "ids_idx"] {
         conn.execute(
             &format!("delete from {table} where note_id = ?1"),
             params![note_id],
@@ -271,6 +296,21 @@ fn index_note(conn: &Connection, note_id: &str) -> Result<()> {
                 closed_time,
             ],
         )?;
+        for (ord, date) in heading.dates.iter().enumerate() {
+            conn.execute(
+                "insert into dates_idx (note_id, pos, ord, date, time, repeat, end_date) \
+                 values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    note_id,
+                    heading.pos as i64,
+                    ord as i64,
+                    date.stamp.date,
+                    date.stamp.time,
+                    date.repeat,
+                    date.end,
+                ],
+            )?;
+        }
         conn.execute(
             "insert into search_idx (title, body, note_id, heading_pos) \
              values (?1, ?2, ?3, ?4)",

@@ -5,6 +5,8 @@ pub enum AgendaKind {
     Scheduled,
     Deadline,
     Closed,
+    /// A date written in the title or the text.
+    Timestamp,
 }
 
 impl AgendaKind {
@@ -13,6 +15,7 @@ impl AgendaKind {
             Self::Scheduled => "SCHEDULED",
             Self::Deadline => "DEADLINE",
             Self::Closed => "CLOSED",
+            Self::Timestamp => "TIMESTAMP",
         }
     }
 }
@@ -29,7 +32,7 @@ pub struct AgendaEntry<'a> {
     pub heading_index: usize,
     pub heading: &'a Heading,
     pub kind: AgendaKind,
-    pub timestamp: &'a Timestamp,
+    pub timestamp: Timestamp,
 }
 
 pub fn agenda<'a>(
@@ -43,14 +46,18 @@ pub fn agenda<'a>(
             continue;
         }
         let planning = &heading.planning;
-        for (kind, timestamp) in [
-            (AgendaKind::Scheduled, planning.scheduled.as_ref()),
-            (AgendaKind::Deadline, planning.deadline.as_ref()),
-            (AgendaKind::Closed, planning.closed.as_ref()),
-        ] {
-            let Some(timestamp) = timestamp else {
-                continue;
-            };
+        let planned = [
+            (AgendaKind::Scheduled, planning.scheduled.clone()),
+            (AgendaKind::Deadline, planning.deadline.clone()),
+            (AgendaKind::Closed, planning.closed.clone()),
+        ]
+        .into_iter()
+        .filter_map(|(kind, timestamp)| Some((kind, timestamp?)));
+        let plain = heading
+            .plain_timestamps()
+            .into_iter()
+            .map(|timestamp| (AgendaKind::Timestamp, timestamp));
+        for (kind, timestamp) in planned.chain(plain) {
             if let Some(from) = options.from
                 && timestamp.date < from
             {
@@ -107,5 +114,6 @@ const fn kind_order(kind: AgendaKind) -> u8 {
         AgendaKind::Scheduled => 0,
         AgendaKind::Deadline => 1,
         AgendaKind::Closed => 2,
+        AgendaKind::Timestamp => 3,
     }
 }

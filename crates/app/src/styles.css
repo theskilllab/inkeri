@@ -489,6 +489,14 @@ svg {
   width: 32px;
   height: 32px;
 }
+.agenda-check.agenda-event {
+  color: var(--muted);
+  cursor: default;
+}
+.agenda-event svg {
+  width: 16px;
+  height: 16px;
+}
 
 .agenda-row .agenda-check-mark {
   width: 16px;

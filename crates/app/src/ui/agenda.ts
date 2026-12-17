@@ -13,6 +13,7 @@ import {
   shortDateLabel,
 } from "../dates";
 import { create } from "./dom";
+import { icon } from "./icons";
 
 export type AgendaStatus = "TODO" | "NEXT" | "WAIT" | "Done";
 
@@ -28,6 +29,8 @@ interface AgendaRowModel {
   time: string | null;
   scheduled: AgendaItem | null;
   deadline: AgendaItem | null;
+  /** A date in the heading's text; such a row has no other dates. */
+  written: AgendaItem | null;
   closedDate: string | null;
   closedTime: string | null;
   repeat: string | null;
@@ -72,7 +75,9 @@ export interface AgendaController {
 const DONE_LIMIT = 8;
 
 function keyOf(item: AgendaItem): string {
-  return `${item.noteId}:${item.headingPos}`;
+  const heading = `${item.noteId}:${item.headingPos}`;
+  // A heading can have many dates in its text, each with a row of its own.
+  return item.kind === "timestamp" ? `${heading}:${item.stamp}` : heading;
 }
 
 function statusOf(keyword: string | null): AgendaStatus | null {
@@ -122,6 +127,7 @@ function mergeRows(items: AgendaItem[], done = false): AgendaRowModel[] {
         time: item.time,
         scheduled: null,
         deadline: null,
+        written: item.kind === "timestamp" ? item : null,
         closedDate: item.closedDate,
         closedTime: item.closedTime,
         repeat: item.repeat,
@@ -199,6 +205,13 @@ function rowChips(row: AgendaRowModel, today: string): HTMLElement[] {
   if (row.keyword) chips.push(chip(row.keyword, `keyword${status ? ` status-${status.toLowerCase()}` : ""}`));
   if (row.scheduled) chips.push(dateChip("scheduled", row.scheduled.date, today, row.state === "done"));
   if (row.deadline) chips.push(dateChip("deadline", row.deadline.date, today, row.state === "done"));
+  if (row.written) {
+    const { date, time } = row.written;
+    const day = date === today ? relativeDateLabel(date, today) : shortDateLabel(date);
+    const node = chip(time ? `${day} ${time}` : day);
+    node.title = fullDateLabel(date);
+    chips.push(node);
+  }
   return chips;
 }
 
@@ -211,7 +224,7 @@ function pageLabel(row: AgendaRowModel, pages: PageSummary[]): string {
 }
 
 function anchorItem(row: AgendaRowModel): AgendaItem {
-  return row.scheduled ?? row.deadline ?? {
+  return row.scheduled ?? row.deadline ?? row.written ?? {
     noteId: row.noteId,
     noteTitle: row.noteTitle,
     headingPos: row.headingPos,
@@ -221,6 +234,7 @@ function anchorItem(row: AgendaRowModel): AgendaItem {
     tags: [],
     state: row.state,
     kind: "closed",
+    stamp: null,
     date: row.date,
     time: row.time,
     repeat: row.repeat,
@@ -316,7 +330,13 @@ export function createAgenda(options: {
     return result;
   }
 
-  function checkbox(row: AgendaRowModel, done: boolean): HTMLButtonElement {
+  function checkbox(row: AgendaRowModel, done: boolean): HTMLElement {
+    if (row.written && !row.keyword) {
+      // Something that happens on a day; there is nothing to check off.
+      const mark = create("span", "agenda-check agenda-event");
+      mark.append(icon("cal"));
+      return mark;
+    }
     const button = create("button", "agenda-check");
     button.type = "button";
     button.setAttribute("role", "checkbox");
@@ -571,7 +591,7 @@ export function createAgenda(options: {
           create(
             "p",
             "agenda-empty-hint",
-            "Use the calendar button on any line to schedule it. It will show up here.",
+            "Schedule a heading with the calendar button, or type /date in the text under one. It will show up here.",
           ),
         );
       }

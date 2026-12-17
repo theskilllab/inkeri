@@ -179,6 +179,68 @@ try {
   check("the menu writes a quote", /#\+begin_quote\nAs you sow\n#\+end_quote/i.test(text), text);
   await page.click("#toggle-source");
 
+  // New lines are as high as others, before and after something is typed
+  const lastLine = () => page.evaluate(() => {
+    const line = document.querySelector(".odoc").lastElementChild;
+    return {
+      text: line.textContent,
+      height: line.getBoundingClientRect().height,
+      hint: getComputedStyle(line, "::before").content,
+      caret: line.contains(getSelection().anchorNode),
+    };
+  });
+  await page.click("#add-line");
+  const added = await lastLine();
+  await page.keyboard.type("typed");
+  const typed = await lastLine();
+  check("+ Add a line shows a line to write in", added.caret && added.text === "" && added.hint.includes("Write something"), JSON.stringify(added));
+  check("a line typed in keeps its full height", typed.text === "typed" && typed.height > 20 && typed.height === added.height, JSON.stringify([added, typed]));
+  check("the hint leaves with the first letter", typed.hint === "none", typed.hint);
+
+  // "/" in lines that have text
+  await page.keyboard.type(" and/or");
+  check("a slash inside a word is just text", !(await visible(".slash-menu")));
+  await page.keyboard.type(" /task");
+  await page.waitForSelector(".slash-menu:not([hidden])");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("!");
+  await page.keyboard.type(" /heading 2");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Milk /checkbox");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type(", eggs /code");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("x = 1");
+  await page.click("#add-line");
+  await page.keyboard.type("On /date");
+  await page.keyboard.press("Enter");
+  const inADay = await page.evaluate(() => {
+    const day = new Date(Date.now() + 86_400_000);
+    return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+  });
+  await page.locator(".schedule-quick-button", { hasText: "Tomorrow" }).click();
+  await page.locator(".schedule-primary", { hasText: "Insert" }).click();
+  await page.keyboard.type("we sow /date");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".schedule-popover");
+  await page.keyboard.press("Escape");
+  await page.keyboard.type("peas");
+  await saved();
+  await page.click("#toggle-source");
+  await page.waitForTimeout(300);
+  const mixed = await sourceText();
+  check(
+    "the menu works after text and keeps it",
+    /\n\*\* TODO typed and\/or!\n- \[ \] Milk, eggs\n#\+begin_src\nx = 1\n#\+end_src\nOn <\d{4}-\d\d-\d\d \w{3}> we sow peas\n/i.test(mixed) && mixed.includes(`<${inADay} `),
+    mixed,
+  );
+  await page.click("#toggle-source");
+
+  const event = page.locator("#agenda .agenda-row", { hasText: "typed and/or!" }).filter({ hasText: "Tomorrow" });
+  await event.waitFor();
+  check("a date in the text is in the agenda under its heading", (await event.count()) === 1);
+
   // Typing a settings line must not make it vanish
   await page.click("#add-line");
   await page.keyboard.press("Enter");

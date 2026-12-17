@@ -87,8 +87,13 @@ export interface DocEditor {
   /** Opens the date picker for that heading; false if none. */
   scheduleHeading(): boolean;
   foldAll(fold: boolean): void;
-  /** Turns the empty line at the caret into something else. */
+  /** Turns the line at the caret into something else, with its text. */
   setLine(kind: LineKind): void;
+  insertText(text: string): void;
+  /** The element of the line the caret is in. */
+  currentLine(): HTMLElement;
+  /** Whether the caret is in or under a heading. */
+  underHeading(): boolean;
   /** Puts the caret on an empty last line. */
   addLine(): void;
   /** Sets or clears one date on the planning line of a heading. */
@@ -495,6 +500,16 @@ export function createDocEditor(
     },
     setLine: (kind) => {
       setLine(kind, fileKeywords().open[0] ?? null)(live.state, live.view.dispatch);
+      live.view.focus();
+    },
+    currentLine: () => {
+      const { $head } = live.state.selection;
+      const line = $head.depth >= 1 ? live.view.nodeDOM($head.before(1)) : null;
+      return line instanceof HTMLElement ? line : live.view.dom;
+    },
+    underHeading: () => headingAtCaret(live.state) !== null,
+    insertText: (text) => {
+      live.view.dispatch(live.state.tr.insertText(text).scrollIntoView());
       live.view.focus();
     },
     addLine: () => {

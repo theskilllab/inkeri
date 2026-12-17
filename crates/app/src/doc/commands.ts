@@ -21,6 +21,19 @@ function nextBullet(bullet: string): string {
   return match ? `${Number(match[1]) + 1}${match[2]}` : bullet;
 }
 
+/** Where the text under the heading at `position` starts: below its planning
+ * line and property drawer. */
+function belowHeading(doc: PMNode, position: number): number {
+  let after = position + doc.nodeAt(position)!.nodeSize;
+  for (const kind of ["planning", "raw"]) {
+    const next = doc.nodeAt(after);
+    const isMeta =
+      next?.type.name === kind && (kind === "planning" || next.attrs.role === "drawer");
+    if (next && isMeta) after += next.nodeSize;
+  }
+  return after;
+}
+
 /**
  * Enter. A heading or keyword line is followed by plain text, a list item by
  * another item, and Enter on an empty item leaves the list.
@@ -62,13 +75,7 @@ export const splitLine: Command = (state, dispatch) => {
     const end = position + node.nodeSize - 1;
     const tail = tr.doc.slice(at, tr.mapping.map(end)).content;
     tr.delete(at, tr.mapping.map(end));
-    let after = tr.mapping.map(position + node.nodeSize);
-    for (const kind of ["planning", "raw"]) {
-      const next = tr.doc.nodeAt(after);
-      const isMeta =
-        next?.type.name === kind && (kind === "planning" || next.attrs.role === "drawer");
-      if (next && isMeta) after += next.nodeSize;
-    }
+    const after = belowHeading(tr.doc, position);
     tr.insert(after, schema.nodes.paragraph.create({ indent: "" }, tail));
     tr.setSelection(TextSelection.create(tr.doc, after + 1));
   } else {
@@ -245,33 +252,61 @@ export function insertBlock(lang: string): Command {
   };
 }
 
-/** What the "/" menu can turn an empty line into. */
+/** What the "/" menu can turn a line into. */
 export type LineKind =
   | { type: "heading"; level: number }
   | { type: "task" }
   | { type: "item"; bullet: string; checkbox: boolean }
   | { type: "block"; name: "src" | "quote" };
 
+/** Turns the line at the caret into `kind`, with its text. A block goes below
+ * a line that has text. */
 export function setLine(kind: LineKind, task: string | null): Command {
   return (state, dispatch) => {
     const here = current(state);
-    if (!here || here.node.type.name !== "paragraph") return false;
-    const { node, position } = here;
+    if (!here || !["paragraph", "heading", "item"].includes(here.node.type.name)) return false;
     const { heading, item, region } = state.schema.nodes;
     const tr = state.tr;
+    const { position } = here;
+    // What was typed after the text to open the menu left a space behind.
+    const text = here.node.textContent;
+    const spaces = text.length - text.trimEnd().length;
+    if (spaces > 0) {
+      const end = position + 1 + here.node.content.size;
+      tr.delete(end - spaces, end);
+    }
+    const node = tr.doc.nodeAt(position)!;
+    const isHeading = node.type === heading;
     if (kind.type === "block") {
-      tr.replaceWith(position, position + node.nodeSize, region.create({ name: kind.name }));
-      tr.setSelection(TextSelection.create(tr.doc, position + 1));
+      const block = region.create({ name: kind.name });
+      let at = position;
+      if (node.content.size > 0 || isHeading) {
+        at = isHeading ? belowHeading(tr.doc, position) : position + node.nodeSize;
+        tr.insert(at, block);
+      } else {
+        tr.replaceWith(position, position + node.nodeSize, block);
+      }
+      tr.setSelection(TextSelection.create(tr.doc, at + 1));
     } else if (kind.type === "item") {
       tr.setNodeMarkup(position, item, {
+        indent: node.type === item ? node.attrs.indent : 0,
         bullet: kind.bullet,
         checkbox: kind.checkbox ? " " : null,
       });
+    } else if (isHeading) {
+      // Keep its status, tags and dates.
+      tr.setNodeMarkup(
+        position,
+        undefined,
+        kind.type === "task"
+          ? { ...node.attrs, keyword: node.attrs.keyword ?? task }
+          : { ...node.attrs, level: kind.level },
+      );
     } else {
       // A task goes beside the heading it is written under, not inside it.
       let level = 1;
-      state.doc.nodesBetween(0, position, (child) => {
-        if (child.type.name === "heading") level = child.attrs.level as number;
+      tr.doc.nodesBetween(0, position, (child) => {
+        if (child.type === heading) level = child.attrs.level as number;
         return false;
       });
       tr.setNodeMarkup(

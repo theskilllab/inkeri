@@ -24,15 +24,27 @@
   outline: none;
 }
 
+/* An empty line is as high as one with text, so nothing moves when typing
+   starts in it. */
 .odoc .odoc-p {
+  margin: 0.3em 0;
   padding-left: calc(var(--indent, 0) * 1ch);
-  min-height: 1.6em;
+  min-height: 1.65em;
 }
 
-.odoc .odoc-blank {
-  min-height: 0.8em;
-  line-height: 0.8;
+/* Hints in empty lines. They take no room, so the caret stays in front. */
+.odoc.ProseMirror-focused .odoc-blank.odoc-here::before,
+.odoc .odoc-empty .odoc-h-text::before,
+.odoc .odoc-empty .odoc-li-text::before {
+  content: "Write something…";
+  float: left;
+  height: 0;
+  color: var(--odoc-muted);
+  pointer-events: none;
 }
+
+.odoc .odoc-empty .odoc-h-text::before { content: "Heading"; }
+.odoc .odoc-empty .odoc-li-text::before { content: "List item"; }
 
 /* Lines under a level 2+ heading line up with it (display only). */
 .odoc > .odoc-under.odoc-under {
@@ -45,14 +57,15 @@
   display: flex;
   align-items: baseline;
   gap: 10px;
-  margin-top: 0.7em;
+  min-height: 32px;
+  margin-top: calc(0.9 * var(--fs-doc, 14px));
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.005em;
   margin-left: calc((var(--level, 1) - 1) * var(--odoc-step));
 }
 
-.odoc .odoc-h[data-level="1"] { --level: 1; font-size: 1.5714em; margin-top: 0.9em; }
+.odoc .odoc-h[data-level="1"] { --level: 1; font-size: 1.5714em; margin-top: calc(1.6 * var(--fs-doc, 14px)); }
 .odoc .odoc-h[data-level="2"] { --level: 2; font-size: 1.2857em; }
 .odoc .odoc-h[data-level="3"] { --level: 3; font-size: 1.2143em; }
 .odoc .odoc-h[data-level="4"] { --level: 4; font-size: 1em; }
@@ -64,9 +77,9 @@
   min-width: 2ch;
 }
 
-/* A blank line above a heading already sets it apart. */
+/* An empty line above a heading already sets it apart. */
 .odoc .odoc-blank + .odoc-h.odoc-h {
-  margin-top: 0.2em;
+  margin-top: 0;
 }
 
 /* Tags follow the title instead of sitting at the far edge. */
@@ -304,6 +317,7 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
+  margin: 0.1em 0;
   padding-left: calc(6px + var(--indent, 0) * 1ch);
 }
 

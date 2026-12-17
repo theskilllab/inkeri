@@ -146,6 +146,24 @@ test("repeaters expand from today and recently done is newest first", async () =
   assert.equal(done[0].closedTime, "10:00");
 });
 
+test("dates in the text are in the agenda from today on", async () => {
+  const pages = createMemoryPages();
+  await pages.createPage(
+    "Before <2026-12-20 Sun>\n* Dentist <2026-12-18 Fri 09:30>\n* Trip\n- leave <2026-12-30 Wed>--<2027-01-02 Sat>\n* Choir\nEvery week <2026-12-03 Thu +1w>\n* Past <2026-12-01 Tue>\n",
+  );
+  const next = await pages.agenda({ today: "2026-12-17", collapse: true });
+  assert.deepEqual(
+    next.map((item) => [item.date, item.kind, item.time, item.headingPos]),
+    [
+      ["2026-12-17", "timestamp", null, 2],
+      ["2026-12-18", "timestamp", "09:30", 0],
+      ["2026-12-30", "timestamp", null, 1],
+    ],
+  );
+  const days = await pages.agenda({ from: "2026-12-31", to: "2027-01-07" });
+  assert.deepEqual(days.map((item) => item.date), ["2026-12-31", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-07"]);
+});
+
 test("the Tauri wrapper sends the command names and camelCase arguments the shell expects", async () => {
   const calls = [];
   const pages = createTauriPages(async (command, args) => {

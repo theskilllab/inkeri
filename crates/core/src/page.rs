@@ -159,6 +159,25 @@ impl ProjectedStamp {
     }
 }
 
+/// A date written in a heading's title or text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectedDate {
+    pub stamp: ProjectedStamp,
+    pub repeat: Option<String>,
+    /// The last day of a range, as `YYYY-MM-DD`.
+    pub end: Option<String>,
+}
+
+impl ProjectedDate {
+    fn of(timestamp: &Timestamp) -> Self {
+        Self {
+            stamp: ProjectedStamp::of(timestamp),
+            repeat: timestamp.repeater.map(|repeater| repeater.to_string()),
+            end: (timestamp.end_date() > timestamp.date).then(|| timestamp.end_date().to_string()),
+        }
+    }
+}
+
 /// One heading as the index stores it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectedHeading {
@@ -178,6 +197,8 @@ pub struct ProjectedHeading {
     /// The repeater attached to `deadline`, e.g. `+1w`.
     pub deadline_repeat: Option<String>,
     pub closed: Option<ProjectedStamp>,
+    /// The active dates in the title and the text, in order.
+    pub dates: Vec<ProjectedDate>,
     /// The heading's `:ID:` property, if any.
     pub id: Option<String>,
     /// The heading's raw org text, for search.
@@ -269,6 +290,11 @@ pub fn project(source: &str) -> Projection {
                 .and_then(|stamp| stamp.repeater)
                 .map(|repeater| repeater.to_string()),
             closed: heading.planning.closed.as_ref().map(ProjectedStamp::of),
+            dates: heading
+                .plain_timestamps()
+                .iter()
+                .map(ProjectedDate::of)
+                .collect(),
             id,
             text: heading.raw(),
         });

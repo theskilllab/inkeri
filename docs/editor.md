@@ -116,8 +116,10 @@ and hiding `#+` lines and drawers when "Show properties and keywords" is off.
   768 px the sidebar is a drawer.
 - **⌘K or Ctrl+K** (`src/ui/palette.ts`) searches the text of every page and lists
   commands, among them **Import a file**.
-- **/** at the start of a line (`src/ui/slash.ts`) inserts a heading, task, list,
-  quote, code block or date. The format bar has the same, plus bold, italic,
+- **/** at the start of a line or after a space (`src/ui/slash.ts`) turns the line
+  into a heading, task or list item with the text it has, or inserts a quote, code
+  block, link or date. A date goes into the agenda under the heading the line
+  belongs to; `SCHEDULED:` and `DEADLINE:` belong to headings only, as in org. The format bar has the same, plus bold, italic,
   links and the state of a task.
 - **Network** (`src/ui/network.ts`) draws the pages linked from and to the open
   one.

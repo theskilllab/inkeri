@@ -20,7 +20,9 @@ const CONNECTION_PRAGMAS: &str = "
 ";
 
 /// The version of the tables, kept in SQLite's `user_version`.
-const LAYOUT: i64 = 1;
+///
+/// 1: pages and an index. 2: the index has the dates written in the text.
+const LAYOUT: i64 = 2;
 
 /// `journal_date` is set for a journal day and empty for an ordinary page.
 /// Times are Unix seconds.
@@ -101,17 +103,26 @@ impl PageStore {
         if layout < LAYOUT {
             let tx = conn.transaction()?;
             let earlier = tables(&tx)?;
-            // The index is made from the pages again; its tables may differ.
+            // From layout 1 on, `pages` is where the notes are. Everything but
+            // the notes is made from them again; those tables may differ.
+            let notes = if layout == 0 { "notes" } else { "pages" };
             for table in &earlier {
-                if table != "notes" {
+                if table != notes {
                     tx.execute_batch(&format!("drop table if exists \"{table}\";"))?;
                 }
             }
-            tx.execute_batch(PAGES)?;
-            tx.execute_batch(index::TABLES)?;
-            if earlier.iter().any(|table| table == "notes") {
-                tx.execute_batch(TAKE_OVER)?;
-                tx.execute_batch("drop table notes;")?;
+            if layout == 0 {
+                tx.execute_batch(PAGES)?;
+                tx.execute_batch(index::TABLES)?;
+                if earlier.iter().any(|table| table == "notes") {
+                    tx.execute_batch(TAKE_OVER)?;
+                    tx.execute_batch("drop table notes;")?;
+                }
+            } else {
+                // These stayed with `pages`.
+                tx.execute_batch(index::DROP_TRIGGERS)?;
+                tx.execute_batch(index::TABLES)?;
+                tx.execute_batch("insert into dirty_notes (note_id) select note_id from pages;")?;
             }
             tx.pragma_update(None, "user_version", LAYOUT)?;
             tx.commit()?;

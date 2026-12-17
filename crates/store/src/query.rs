@@ -45,8 +45,11 @@ pub struct AgendaItem {
     pub tags: Vec<String>,
     /// `open`, `done` or `cancelled`.
     pub state: Option<String>,
-    /// `scheduled`, `deadline`, or `closed` for an undated done row.
+    /// `scheduled`, `deadline`, `timestamp` for a date written in the title or
+    /// text, or `closed` for an undated done row.
     pub kind: String,
+    /// Which of the heading's written dates a `timestamp` is.
+    pub stamp: Option<i64>,
     /// The occurrence date this row belongs to; empty for an unscheduled to-do.
     pub date: String,
     pub time: Option<String>,
@@ -95,6 +98,25 @@ impl AgendaStamp {
         let mut timestamp = inkeri_core::Timestamp::new(inkeri_core::TimestampKind::Active, base);
         timestamp.repeater = Some(interval);
         inkeri_core::occurrences(&timestamp, reference.or(from), to, limit)
+    }
+
+    /// Every day of a range that ends on `end`.
+    fn days_until(
+        &self,
+        end: Date,
+        from: Option<Date>,
+        to: Option<Date>,
+        limit: usize,
+    ) -> Vec<Date> {
+        let Ok(base) = Date::from_str(&self.date) else {
+            return Vec::new();
+        };
+        let first = from.map_or(base, |from| from.max(base));
+        let last = to.map_or(end, |to| to.min(end));
+        (0..limit as i64)
+            .map(|offset| first.add_days(offset))
+            .take_while(|day| *day <= last)
+            .collect()
     }
 
     /// The date to show for an open item: the anchor when it does not repeat,
@@ -157,6 +179,7 @@ impl AgendaRow {
             tags: self.tags.clone(),
             state: self.state.clone(),
             kind: kind.to_owned(),
+            stamp: None,
             date: date.to_owned(),
             time,
             repeat,
@@ -260,9 +283,11 @@ pub enum LinkResolution {
 impl PageStore {
     // ---- agenda ----------------------------------------------------------
 
-    /// Headings with a scheduled or deadline date, by date. A repeating item
-    /// shows its occurrences in the range and is never overdue because its
-    /// first date is old.
+    /// Headings with a scheduled or deadline date or a date in their text, by
+    /// date. A repeating item shows its occurrences in the range and is never
+    /// overdue because its first date is old. A date in the text is when
+    /// something happens, not a task: it is never overdue either, so without
+    /// `from` those start at `today`.
     pub fn agenda(&self, query: &AgendaQuery) -> Result<Vec<AgendaItem>> {
         let day = |raw: &Option<String>| raw.as_deref().map(parse_day).transpose();
         let (from, to, today) = (day(&query.from)?, day(&query.to)?, day(&query.today)?);
@@ -289,6 +314,50 @@ impl PageStore {
                 for date in stamp.occurrences(from, start, to, cap) {
                     items.push(row.item(kind, &date.to_string()));
                 }
+            }
+        }
+        let mut statement = conn.prepare(
+            "select h.note_id, p.title, h.pos, h.level, h.title, h.keyword, h.todo_state, h.tags, \
+                    d.date, d.time, d.repeat, null, null, null, \
+                    h.closed_date, h.closed_time, d.ord, d.end_date \
+             from dates_idx d \
+             join headings_idx h on h.note_id = d.note_id and h.pos = d.pos \
+             join pages_idx p on p.note_id = d.note_id \
+             where (?1 or h.todo_state is null or h.todo_state = 'open') \
+               and (?2 is null or d.date <= ?2) \
+               and (?3 is null or d.repeat is not null or coalesce(d.end_date, d.date) >= ?3) \
+             order by d.note_id, d.pos, d.ord",
+        )?;
+        let rows = statement.query_map(
+            params![
+                query.include_closed,
+                to.map(|day| day.to_string()),
+                start.map(|day| day.to_string())
+            ],
+            |row| {
+                Ok((
+                    read_agenda_row(row)?,
+                    row.get::<_, i64>(16)?,
+                    row.get::<_, Option<String>>(17)?,
+                ))
+            },
+        )?;
+        for row in rows {
+            let (row, ord, end) = row?;
+            let Some(stamp) = &row.scheduled else {
+                continue;
+            };
+            let cap = if query.collapse { 1 } else { limit };
+            let dates = match end.as_deref().map(Date::from_str) {
+                Some(Ok(end)) => stamp.days_until(end, start, to, cap),
+                _ => stamp.occurrences(start, start, to, cap),
+            };
+            for date in dates {
+                items.push(AgendaItem {
+                    kind: "timestamp".to_owned(),
+                    stamp: Some(ord),
+                    ..row.item("scheduled", &date.to_string())
+                });
             }
         }
         Ok(finish_agenda(items, limit))

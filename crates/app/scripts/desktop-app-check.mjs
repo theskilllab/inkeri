@@ -157,6 +157,12 @@ class Device {
     await this.call("POST", `${this.session}/actions`, { actions: [{ type: "key", id: "keys", actions: keys }] });
   }
 
+  /** Types where the caret is. */
+  async keys(text) {
+    const actions = [...text].flatMap((value) => [{ type: "keyDown", value }, { type: "keyUp", value }]);
+    await this.call("POST", `${this.session}/actions`, { actions: [{ type: "key", id: "keys", actions }] });
+  }
+
   async saved() {
     await pause(200);
     await this.until("the page is saved", () => document.querySelector("#status").dataset.state === "saved");
@@ -230,6 +236,17 @@ try {
   await a.create("Garden", "Plant the beans");
   await a.create("Scratch", "Throw this away");
   await a.picture("desktop-pages");
+  await a.open("Garden");
+  await a.shows("Plant the beans");
+  await a.call("POST", `${await a.find("#add-line")}/click`, {});
+  await a.picture("desktop-line");
+  await a.keys("Mulch /check");
+  await a.until("the menu is open", () => document.querySelector(".slash-menu:not([hidden])") !== null);
+  await a.keys("\uE007");
+  await a.until("the line is a checkbox", () =>
+    [...document.querySelectorAll(".odoc-li")].some((line) => line.querySelector(".odoc-box:not([hidden])") && line.innerText.trim() === "Mulch"));
+  check("+ Add a line and the / menu work after text", true);
+  await a.saved();
   check("the sync node has not been started", !existsSync(join(a.data, "live")));
 
   await a.run(() => {

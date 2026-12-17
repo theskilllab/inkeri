@@ -50,7 +50,10 @@ export interface AgendaItem {
   tags: string[];
   /** `open`, `done` or `cancelled`; `null` for a plain heading with a date. */
   state: "open" | "done" | "cancelled" | null;
-  kind: "scheduled" | "deadline" | "closed";
+  /** `timestamp` is a date written in the heading's title or text. */
+  kind: "scheduled" | "deadline" | "closed" | "timestamp";
+  /** Which of the heading's written dates a `timestamp` is. */
+  stamp: number | null;
   /** The occurrence this row belongs to; empty for an unscheduled to-do. */
   date: IsoDate | "";
   /** `HH:MM`, when the timestamp has a time. */
