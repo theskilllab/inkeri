@@ -23,12 +23,13 @@ import { createAgenda, type AgendaController } from "./ui/agenda";
 import { confirmDialog, dialogOpen } from "./ui/dialog";
 import { create, element, lineCount } from "./ui/dom";
 import { renderFileMap, setActiveHeadingRow } from "./ui/file-map";
-import { fillIcons } from "./ui/icons";
+import { fillIcons, type IconName } from "./ui/icons";
 import { openMenu } from "./ui/menu";
 import { loadNetwork, renderNetwork } from "./ui/network";
 import { folderPath, folderPaths, renderPageTree } from "./ui/page-tree";
 import { openPalette, type PaletteCommand } from "./ui/palette";
 import { promptDialog } from "./ui/prompt";
+import { attachSelectionBar, type SelectionAction } from "./ui/selection-bar";
 import { initSettings, type SettingsController } from "./ui/settings";
 import { attachSlashMenu, type SlashItem } from "./ui/slash";
 import {
@@ -45,6 +46,7 @@ import {
 } from "./ui/state";
 import { openSchedule } from "./ui/schedule";
 import { showToast } from "./ui/toast";
+import { followVisibleArea } from "./ui/viewport";
 
 fillIcons();
 
@@ -113,6 +115,7 @@ let bridge: WasmBridge;
 let pageEditor: DocEditor | null = null;
 let pageEditorKey = "";
 let detachSlash: (() => void) | null = null;
+let detachSelectionBar: (() => void) | null = null;
 // Live editing of the open page (see `live.ts`). `live` is how the hub is
 // reached; `liveNote` exists while the open page is shared.
 let live: LiveLink | null = null;
@@ -520,6 +523,7 @@ async function refreshOpenPageFromStore(): Promise<void> {
 }
 
 async function openPage(noteId: string, recordVisit = true): Promise<void> {
+  closeDrawer();
   if (agendaOpen) closeAgendaView();
   if (paneWriter !== null) flushPaneSync();
   if (!(await flushCurrentPage())) return;
@@ -902,6 +906,7 @@ function mountPageEditor(): void {
   }
   detachLive();
   detachSlash?.();
+  detachSelectionBar?.();
   pageEditor?.destroy();
   editorHost.replaceChildren();
   pageEditorKey = key;
@@ -915,6 +920,11 @@ function mountPageEditor(): void {
     onCopyBlock: (text) => void copyText(text, "Code copied."),
   });
   detachSlash = attachSlashMenu(pageEditor.editor, slashItems(pageEditor));
+  detachSelectionBar = attachSelectionBar(
+    pageEditor.editor,
+    element("editor-region"),
+    selectionActions(pageEditor),
+  );
   pageEditor.editor.on("transaction", renderFormatState);
   activeHeading = null;
   void attachLive();
@@ -1374,6 +1384,7 @@ async function refreshNetwork(): Promise<void> {
 }
 
 async function openPageAt(noteId: string, headingPos: number | null): Promise<void> {
+  closeDrawer();
   if (settingsOpen) closeSettings();
   if (noteId !== activePageId || agendaOpen) await openPage(noteId);
   if (headingPos !== null) window.requestAnimationFrame(() => focusHeading(headingPos));
@@ -1552,6 +1563,28 @@ function slashItems(editor: DocEditor): SlashItem[] {
   ];
 }
 
+function selectionActions(editor: DocEditor): SelectionAction[] {
+  const style = (name: TextStyle, label: string, icon: IconName): SelectionAction => ({
+    label,
+    icon,
+    style: name,
+    run: () => editor.toggleStyle(name),
+  });
+  return [
+    style("bold", "Bold", "bold"),
+    style("italic", "Italic", "italic"),
+    style("strike", "Strikethrough", "strike"),
+    style("code", "Inline code", "code"),
+    { label: "Link", icon: "link", oneLine: true, run: () => void askForLink() },
+    {
+      label: "Link to the page of this name",
+      icon: "net",
+      oneLine: true,
+      run: () => editor.insertLink(editor.selectedText(), ""),
+    },
+  ];
+}
+
 /** ⌘K. */
 function openSearch(): void {
   if (dialogOpen()) return;
@@ -1713,7 +1746,6 @@ function renderPages(): void {
       onFolder: toggleFolder,
       onPage: (noteId) => {
         if (settingsOpen) closeSettings();
-        closeDrawer();
         void openPage(noteId);
       },
       onMenu: openPageMenu,
@@ -1742,6 +1774,8 @@ function openPageMenu(page: PageSummary, anchor: HTMLElement): void {
   ]);
 }
 
+/** On a narrow screen the sidebar is over the page, and goes once something
+ * was chosen in it: otherwise nothing seems to have happened. */
 function closeDrawer(): void {
   if (!drawerOpen) return;
   drawerOpen = false;
@@ -2219,6 +2253,14 @@ function bindShell(): void {
     applyLayout();
   });
 
+  followVisibleArea(() => {
+    const focused = document.activeElement;
+    if (pageEditor?.editor.isFocused) pageEditor.revealCaret();
+    else if (focused instanceof HTMLElement && focused.matches("input, textarea")) {
+      focused.scrollIntoView({ block: "nearest" });
+    }
+  });
+
   // An iPad may end the app without a word once it is in the background, so
   // what was typed in the last half second is stored on the way out.
   const keepEdits = () => {
@@ -2424,6 +2466,7 @@ function openAgendaView(): void {
 }
 
 function showAgendaView(recordVisit: boolean): void {
+  closeDrawer();
   if (!agendaOpen) {
     agendaOpen = true;
     agendaView.classList.remove("hidden");
@@ -2447,6 +2490,7 @@ function showAgendaView(recordVisit: boolean): void {
 
 function closeAgendaView(): void {
   if (!agendaOpen) return;
+  closeDrawer();
   agendaOpen = false;
   agenda.close();
   agendaView.classList.add("hidden");
@@ -2513,6 +2557,7 @@ async function toggleAgendaDone(item: AgendaItem, done: boolean): Promise<void> 
 }
 
 function openSettings(section?: string): void {
+  closeDrawer();
   if (agendaOpen) closeAgendaView();
   settingsOpen = true;
   settings.open(section);
@@ -2523,6 +2568,7 @@ function openSettings(section?: string): void {
 
 function closeSettings(): void {
   if (!settingsOpen) return;
+  closeDrawer();
   settingsOpen = false;
   settings.close();
   app.dataset.settings = "closed";

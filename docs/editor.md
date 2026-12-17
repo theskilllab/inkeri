@@ -121,6 +121,13 @@ and hiding `#+` lines and drawers when "Show properties and keywords" is off.
   block, link or date. A date goes into the agenda under the heading the line
   belongs to; `SCHEDULED:` and `DEADLINE:` belong to headings only, as in org. The format bar has the same, plus bold, italic,
   links and the state of a task.
+- **Selected text** has a small toolbar beside it (`src/ui/selection-bar.ts`)
+  with the styles and links of the toolbar at the top. After a touch it is below
+  the text, because the system's own menu is above.
+- **A keyboard on the screen**: iPadOS and iOS scroll the whole page instead of
+  making it smaller. `src/ui/viewport.ts` keeps the app in the part that can be
+  seen, and the editor only ever scrolls its own text. Whatever is placed with
+  `position: fixed` uses the `--view-*` properties or `visibleArea()`.
 - **Network** (`src/ui/network.ts`) draws the pages linked from and to the open
   one.
 

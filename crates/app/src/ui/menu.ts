@@ -2,6 +2,7 @@
 
 import { create } from "./dom";
 import { icon, type IconName } from "./icons";
+import { visibleArea } from "./viewport";
 
 export interface MenuItem {
   label: string;
@@ -64,12 +65,15 @@ export function openMenu(anchor: HTMLElement, label: string, items: MenuItem[]):
 
   document.body.append(menu);
   anchor.setAttribute("aria-expanded", "true");
+  const seen = visibleArea();
   const at = anchor.getBoundingClientRect();
   const width = menu.offsetWidth;
   const height = menu.offsetHeight;
   menu.style.left = `${Math.max(8, Math.min(at.right - width, window.innerWidth - width - 8))}px`;
   menu.style.top = `${
-    at.bottom + 4 + height > window.innerHeight - 8 ? Math.max(8, at.top - height - 4) : at.bottom + 4
+    at.bottom + 4 + height > seen.bottom - 8
+      ? Math.max(seen.top + 8, at.top - height - 4)
+      : at.bottom + 4
   }px`;
   document.addEventListener("pointerdown", outside, true);
   window.addEventListener("resize", dismiss);

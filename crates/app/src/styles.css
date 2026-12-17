@@ -120,6 +120,8 @@ body {
   color: var(--ink);
   font-size: var(--fs-ui);
   overflow: hidden;
+  /* A keyboard leaves less of the screen; see `ui/viewport.ts`. */
+  padding-top: var(--view-top, 0px);
 }
 
 button,
@@ -167,7 +169,7 @@ svg {
   display: grid;
   grid-template-columns: var(--side-w) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  height: 100%;
+  height: var(--view-height, 100%);
   min-width: 0;
 }
 
@@ -1077,6 +1079,8 @@ svg {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  /* At its end, a swipe must not go on to move the whole page. */
+  overscroll-behavior: contain;
 }
 
 .editor {
@@ -1275,9 +1279,9 @@ button.ghost:disabled {
 
 .app[data-dock-pane="false"][data-pane="open"] .right-pane {
   position: fixed;
-  top: 0;
+  top: var(--view-top, 0);
   right: 0;
-  bottom: 0;
+  bottom: var(--view-bottom, 0);
   width: 380px;
   z-index: 40;
   box-shadow: var(--shadow-menu);
@@ -1833,7 +1837,7 @@ button.ghost:disabled {
 .toast-region {
   position: fixed;
   left: 50%;
-  bottom: var(--s5);
+  bottom: calc(var(--s5) + var(--view-bottom, 0px));
   z-index: 120;
   display: flex;
   justify-content: center;
@@ -1873,7 +1877,7 @@ button.ghost:disabled {
 
 .dialog-scrim {
   position: fixed;
-  inset: 0;
+  inset: var(--view-top, 0) 0 var(--view-bottom, 0);
   z-index: 100;
   display: flex;
   align-items: center;
@@ -1932,8 +1936,8 @@ button.ghost:disabled {
 
 .app[data-drawer="true"] .sidebar {
   position: fixed;
-  top: 0;
-  bottom: 0;
+  top: var(--view-top, 0);
+  bottom: var(--view-bottom, 0);
   left: 0;
   z-index: 50;
   width: 320px;
@@ -2048,7 +2052,7 @@ button.ghost:disabled {
   left: var(--s2) !important;
   right: var(--s2);
   top: auto !important;
-  bottom: var(--s2);
+  bottom: calc(var(--s2) + var(--view-bottom, 0px));
   width: auto;
 }
 
@@ -2614,6 +2618,27 @@ button.ghost:disabled {
   color: var(--ink);
 }
 
+.selection-bar {
+  position: fixed;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: var(--s1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+}
+
+.selection-bar[hidden] {
+  display: none;
+}
+
+.selection-bar .format-separator {
+  margin: 0 2px;
+}
+
 .slash-mark {
   width: 36px;
   flex: none;
@@ -2630,6 +2655,11 @@ dialog.prompt-dialog {
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-modal);
+  /* In the middle of what a keyboard leaves. */
+  top: var(--view-top, 0);
+  bottom: var(--view-bottom, 0);
+  max-height: calc(var(--view-height, 100vh) - 24px);
+  overflow-y: auto;
 }
 
 dialog.palette::backdrop,
@@ -2639,7 +2669,7 @@ dialog.prompt-dialog::backdrop {
 
 dialog.palette {
   width: min(640px, calc(100vw - 24px));
-  margin-top: 12vh;
+  margin-top: calc(var(--view-height, 100vh) * 0.12);
 }
 
 .palette-top {
@@ -2670,7 +2700,7 @@ dialog.palette {
 }
 
 .palette-list {
-  max-height: min(52vh, 420px);
+  max-height: min(var(--view-height, 100vh) * 0.52, 420px);
   margin: 0;
   padding: var(--s2);
   overflow-y: auto;
@@ -2953,6 +2983,11 @@ dialog.prompt-dialog {
   .format-bar .icon-button,
   .centre-bar .icon-button {
     width: 40px;
+    height: 44px;
+  }
+
+  .selection-bar .icon-button {
+    width: 44px;
     height: 44px;
   }
 

@@ -4,6 +4,7 @@
 // this file only draws what it is told and reports clicks.
 
 import { create } from "./dom";
+import { visibleArea } from "./viewport";
 
 export interface LivePanelModel {
   /** False when the hub cannot be reached (a browser without the service). */
@@ -83,7 +84,7 @@ export function createLivePanel(button: HTMLButtonElement, actions: LivePanelAct
     // Under the button, but never past the left edge of a narrow screen.
     const room = window.innerWidth - panel.offsetWidth - 8;
     panel.style.right = `${Math.max(8, Math.min(window.innerWidth - box.right, room))}px`;
-    panel.style.maxHeight = `${window.innerHeight - box.bottom - 14}px`;
+    panel.style.maxHeight = `${visibleArea().bottom - box.bottom - 14}px`;
   };
 
   /** A read-only code with a button that copies it. */

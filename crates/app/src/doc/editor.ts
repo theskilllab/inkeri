@@ -99,6 +99,8 @@ export interface DocEditor {
   /** Sets or clears one date on the planning line of a heading. */
   setPlanning(position: number, kind: PlanningKind, date: string | null): void;
   focus(where?: "start" | "end"): void;
+  /** Scrolls to the caret if it is out of view. */
+  revealCaret(): void;
   /** Moves the caret to the `index`-th heading; returns its element. */
   focusHeading(index: number, atEnd?: boolean): HTMLElement | null;
   destroy(): void;
@@ -298,6 +300,7 @@ export function createDocEditor(
     content: { type: "doc", content: parsed.nodes as never[] },
     editorProps: {
       attributes: { class: "odoc", spellcheck: "true" },
+      handleScrollToSelection: scrollToCaret,
       handleDOMEvents: {
         pointerdown: (_view, event) => {
           touched = event.pointerType === "touch";
@@ -438,6 +441,7 @@ export function createDocEditor(
       }
       live.commands.focus(where ?? null);
     },
+    revealCaret: () => live.view.dispatch(live.state.tr.scrollIntoView()),
     focusHeading: (index, atEnd = false) => {
       let position = -1;
       let count = 0;
@@ -518,6 +522,34 @@ export function createDocEditor(
     },
     destroy: () => live.destroy(),
   };
+}
+
+/**
+ * Brings the caret into view by scrolling the page text, and only that. Left
+ * to itself ProseMirror would go on to scroll the window, which on an iPad
+ * with its keyboard out takes the top bar off the screen.
+ */
+function scrollToCaret(view: EditorView): boolean {
+  if (!view.dom.closest(".editor-region")) return false;
+  const { head } = view.state.selection;
+  const MARGIN = 8;
+  const { node } = view.domAtPos(head);
+  let box = node instanceof HTMLElement ? node : node.parentElement;
+  for (; box && box !== document.body; box = box.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(box);
+    if (!/auto|scroll/.test(overflowX + overflowY)) continue;
+    const caret = view.coordsAtPos(head);
+    const seen = box.getBoundingClientRect();
+    const move = (low: number, high: number, from: number, to: number) =>
+      low < from + MARGIN ? low - from - MARGIN : Math.max(0, high - to + MARGIN);
+    if (box.scrollHeight > box.clientHeight) {
+      box.scrollTop += move(caret.top, caret.bottom, seen.top, seen.top + box.clientHeight);
+    }
+    if (box.scrollWidth > box.clientWidth) {
+      box.scrollLeft += move(caret.left, caret.right, seen.left, seen.left + box.clientWidth);
+    }
+  }
+  return true;
 }
 
 /** WebKit puts the caret at the start of the page when focus comes back to it,

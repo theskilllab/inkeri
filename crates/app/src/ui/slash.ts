@@ -4,6 +4,7 @@
 import type { Editor } from "@tiptap/core";
 
 import { create } from "./dom";
+import { visibleArea } from "./viewport";
 
 export interface SlashItem {
   /** What the line will start with in the file. */
@@ -91,9 +92,15 @@ export function attachSlashMenu(editor: Editor, items: SlashItem[]): () => void 
     menu.hidden = false;
     mark();
     const at = editor.view.coordsAtPos(editor.state.selection.from);
-    const below = at.bottom + 6 + menu.offsetHeight <= window.innerHeight - 8;
+    const seen = visibleArea();
+    // Above a keyboard there may be no room for all of it on either side.
+    menu.style.maxHeight = "";
+    const under = seen.bottom - 8 - at.bottom - 6;
+    const over = at.top - 6 - seen.top - 8;
+    const below = menu.offsetHeight <= under || under >= over;
+    if (menu.offsetHeight > Math.max(under, over)) menu.style.maxHeight = `${Math.max(under, over)}px`;
     menu.style.left = `${Math.min(at.left, window.innerWidth - menu.offsetWidth - 8)}px`;
-    menu.style.top = `${below ? at.bottom + 6 : Math.max(8, at.top - menu.offsetHeight - 6)}px`;
+    menu.style.top = `${below ? at.bottom + 6 : at.top - menu.offsetHeight - 6}px`;
   };
   const onKey = (event: KeyboardEvent) => {
     if (menu.hidden || event.isComposing) return;
