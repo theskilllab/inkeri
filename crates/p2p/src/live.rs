@@ -43,7 +43,7 @@
 //! | `bind`        | `page`, `doc`                               | as `open`; a note that had a page moves |
 //! | `edit`        | `page`, `base`, `start`, `delete`, `insert` | `own`, `version`, `text` when merged    |
 //! | `stop`        | `page`                                      |                                         |
-//! | `space`       |                                             | `paired`, and when paired: `name`, `devices`, `others`, `linked`, `peers`, `peers_linked`, `pages`, `folders` |
+//! | `space`       |                                             | `paired`, and when paired: `name`, `devices`, `others`, `linked`, `peers`, `peers_linked`, `pages`, `folders`; `sync` always |
 //! | `space-start` |                                             | as `space`; makes the space if needed   |
 //! | `space-name`  | `name`                                      | as `space`; names this device           |
 //! | `pair-offer`  | `name`                                      | `code`, `seconds`; makes the space if needed |
@@ -61,6 +61,9 @@
 //! | `space-peer-add` | `code`                                   | as `space`; starts using an always-on peer |
 //! | `space-peer-remove` | `device`                              | as `space`; stops using it on every device |
 //! | `space-device-remove` | `device`                            | as `space`; takes a device off the list |
+//! | `sync-now`    |                                             | as `space`; looks for the other devices at once |
+//! | `sync-offline`| `offline`                                   | as `space`; stops or goes on syncing, also after a restart |
+//! | `sync-relay`  | `address`                                   | as `space`; uses this relay, or the public ones when empty |
 //!
 //! Every answer has `ok`; a failed one has `error`.
 //!
@@ -73,7 +76,14 @@
 //! made by hand, which exist without a page: `true` for each, or `false` for
 //! one that was deleted, so that a device that was away does not bring it back.
 //!
+//! `sync` says how syncing is going: `offline`, `reach` (how many devices and
+//! always-on peers are connected), `waiting` (how many notes one of those is
+//! not known to have as they are here), and `relay` with `own` (the address
+//! given with `sync-relay`) and `connected`.
+//!
 //! # Events
+//!
+//! `{"event": "sync", "sync"}` when any of that changed.
 //!
 //! `{"event": "changed", "page", "version"}` when a synced page changed,
 //! `{"event": "peers", "page", "peers"}` when a device started or stopped
@@ -96,7 +106,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use iroh::{EndpointAddr, EndpointId, SecretKey};
+use iroh::{EndpointAddr, EndpointId, RelayUrl, SecretKey, Watcher};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
@@ -132,6 +142,9 @@ const FOLDER_MAX: usize = 1000;
 /// How long after an edit its changes are left with the always-on peers,
 /// so that a burst of typing is one record and not one per key.
 const KEEP_DELAY: Duration = Duration::from_millis(700);
+
+/// How long the report on syncing waits after each, at least.
+const REPORT_DELAY: Duration = Duration::from_millis(120);
 
 /// How often an always-on peer is asked what it has when nothing said to.
 const KEEP_CHECK: Duration = Duration::from_secs(30);
@@ -210,8 +223,21 @@ struct Progress {
 /// Progress by peer id, then by note name.
 type Kept = HashMap<String, HashMap<String, Progress>>;
 
+/// What the person chose about syncing on this device, as stored.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Settings {
+    #[serde(default)]
+    offline: bool,
+    /// The relay to use in the place of the public ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relay: Option<RelayUrl>,
+}
+
 #[derive(Debug, Default)]
 struct State {
+    settings: Settings,
+    /// When each other device was last connected, in seconds since 1970.
+    seen: HashMap<String, u64>,
     /// Synced pages by the app's page id.
     pages: HashMap<String, Binding>,
     /// Notes joined by code but not given a page yet, with where they came
@@ -347,6 +373,37 @@ fn plain_folder(path: &str) -> bool {
             .split('/')
             .all(|name| !name.is_empty() && name.trim() == name)
         && !path.chars().any(char::is_control)
+}
+
+/// The relay meant by what a person typed, `https` unless they said.
+fn parse_relay(address: &str) -> Option<RelayUrl> {
+    let address = if address.contains("://") {
+        address.to_owned()
+    } else {
+        format!("https://{address}")
+    };
+    let url: RelayUrl = address.parse().ok()?;
+    let plain = matches!(url.scheme(), "https" | "http")
+        && url.host_str().is_some_and(|host| !host.is_empty())
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none();
+    plain.then_some(url)
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+
+fn stored<T: Default + serde::de::DeserializeOwned>(path: &Path) -> T {
+    // Nothing that syncing depends on: starting over is better than not
+    // starting.
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 fn failure(error: impl std::fmt::Display) -> Value {
@@ -614,6 +671,82 @@ impl Inner {
         }
     }
 
+    fn store_settings(&self) -> Result<(), HubError> {
+        let _turn = lock(&self.disk);
+        let bytes = serde_json::to_vec_pretty(&self.state().settings)?;
+        write_atomic(&self.directory.join("settings.json"), &bytes)?;
+        Ok(())
+    }
+
+    fn store_seen(&self) {
+        let _turn = lock(&self.disk);
+        let seen = self.state().seen.clone();
+        // Only shown to the person; not worth a word when it fails.
+        let _ = serde_json::to_vec_pretty(&seen)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| write_atomic(&self.directory.join("seen.json"), &bytes));
+    }
+
+    /// This person's other devices that are connected now.
+    fn linked_devices(&self) -> HashSet<EndpointId> {
+        let Some((_, list)) = self.list() else {
+            return HashSet::new();
+        };
+        let links = list.links();
+        self.own_devices()
+            .iter()
+            .filter_map(|remote| parse_remote(remote))
+            .map(|addr| addr.id)
+            .filter(|id| links.contains(id))
+            .collect()
+    }
+
+    /// How syncing is going; see the module documentation.
+    fn sync(&self) -> Value {
+        let own = self.linked_devices();
+        let peers: Vec<String> = lock(&self.keeping)
+            .iter()
+            .filter(|(_, linked)| **linked)
+            .map(|(id, _)| id.to_string())
+            .collect();
+        let mut personal: HashSet<String> =
+            self.entries().into_iter().map(|(doc, _)| doc).collect();
+        personal.extend(self.state().space.as_ref().map(|space| space.id.clone()));
+        let mut reach = own.clone();
+        let mut waiting = 0;
+        for doc in self.node.names() {
+            let Some(handle) = self.node.get(&doc) else {
+                continue;
+            };
+            let links = handle.links();
+            let mut behind = links.iter().any(|id| !handle.agrees_with(id));
+            if personal.contains(&doc) {
+                behind |= own.iter().any(|id| !links.contains(id));
+                if !behind && !peers.is_empty() {
+                    let version = version_text(&handle.version());
+                    let kept = lock(&self.kept);
+                    behind = peers.iter().any(|peer| {
+                        let sent = kept.get(peer).and_then(|notes| notes.get(&doc));
+                        sent.is_none_or(|progress| progress.sent != version)
+                    });
+                }
+            }
+            reach.extend(links);
+            waiting += usize::from(behind);
+        }
+        let settings = self.state().settings.clone();
+        let relays = self.node.endpoint().home_relay_status().get();
+        json!({
+            "offline": settings.offline,
+            "reach": reach.len() + peers.len(),
+            "waiting": waiting,
+            "relay": {
+                "own": settings.relay,
+                "connected": relays.iter().any(iroh::endpoint::RelayStatus::is_connected),
+            },
+        })
+    }
+
     fn describe(&self, binding: &Binding, handle: &Handle) -> Value {
         let (text, version) = handle.snapshot();
         let entry = if binding.personal {
@@ -730,7 +863,7 @@ impl Inner {
 
     fn summary(&self) -> Value {
         let Some((space, list)) = self.list() else {
-            return json!({ "ok": true, "paired": false });
+            return json!({ "ok": true, "paired": false, "sync": self.sync() });
         };
         let pages: Vec<Value> = self
             .entries()
@@ -746,6 +879,7 @@ impl Inner {
             .collect();
         let names = self.names();
         let links = list.links();
+        let seen = self.state().seen.clone();
         let others: Vec<Value> = self
             .own_devices()
             .iter()
@@ -755,6 +889,7 @@ impl Inner {
                 json!({
                     "name": names.get(&id),
                     "linked": links.contains(&addr.id),
+                    "seen": seen.get(&id),
                     "id": id,
                 })
             })
@@ -771,6 +906,7 @@ impl Inner {
             "pages": pages,
             "folders": self.folders(),
             "gone": space.gone,
+            "sync": self.sync(),
         })
     }
 }
@@ -843,6 +979,42 @@ async fn watch(inner: Arc<Inner>, doc: String, handle: Handle, mut seen: Seen) {
     }
 }
 
+/// Tells the app how syncing is going whenever that changes, and remembers
+/// when each device was last there.
+async fn report(inner: Arc<Inner>) {
+    let mut news = inner.node.news();
+    let mut relays = inner.node.endpoint().home_relay_status();
+    let mut told = Value::Null;
+    let mut there = HashSet::new();
+    loop {
+        news.borrow_and_update();
+        let linked = inner.linked_devices();
+        if linked != there {
+            {
+                let mut state = inner.state();
+                for id in linked.union(&there) {
+                    state.seen.insert(id.to_string(), now());
+                }
+            }
+            inner.store_seen();
+            there = linked;
+            // `seen` is part of the summary.
+            inner.emit(json!({ "event": "space" }));
+        }
+        let sync = inner.sync();
+        if sync != told {
+            inner.emit(json!({ "event": "sync", "sync": sync }));
+            told = sync;
+        }
+        tokio::select! {
+            changed = news.changed() => if changed.is_err() { return },
+            changed = relays.updated() => if changed.is_err() { return },
+        }
+        // A burst of typing, or a whole list being sent, is told in steps.
+        tokio::time::sleep(REPORT_DELAY).await;
+    }
+}
+
 /// Keeps every synced note linked to the devices it should sync with.
 async fn reconnect(inner: Arc<Inner>) {
     let mut ticker = tokio::time::interval(RETRY);
@@ -854,6 +1026,9 @@ async fn reconnect(inner: Arc<Inner>) {
                 // (a note is held before it is put on the list).
                 tokio::time::sleep(Duration::from_millis(30)).await;
             }
+        }
+        if *inner.node.paused().borrow() {
+            continue;
         }
         // Which notes each device should be syncing.
         let mut wanted: HashMap<EndpointId, (EndpointAddr, Vec<String>)> = HashMap::new();
@@ -896,8 +1071,13 @@ async fn reconnect(inner: Arc<Inner>) {
             let keeper = inner.clone();
             let task = tokio::spawn(async move {
                 // An always-on peer that is away is tried again next round.
-                let _ = keep(&keeper, &remote, addr.clone()).await;
+                let mut paused = keeper.node.paused();
+                tokio::select! {
+                    _ = keep(&keeper, &remote, addr.clone()) => {}
+                    _ = paused.wait_for(|paused| *paused) => {}
+                }
                 lock(&keeper.keeping).remove(&addr.id);
+                keeper.node.tell();
                 keeper.emit(json!({ "event": "space" }));
             });
             if let Ok(mut tasks) = inner.tasks.lock() {
@@ -952,6 +1132,7 @@ async fn keep(inner: &Arc<Inner>, remote: &str, addr: EndpointAddr) -> Result<()
     let mut watching = client.watch().await?;
     let mut edits = inner.edits.subscribe();
     lock(&inner.keeping).insert(addr.id, true);
+    inner.node.tell();
     inner.emit(json!({ "event": "space" }));
     loop {
         edits.borrow_and_update();
@@ -1016,6 +1197,7 @@ async fn keep(inner: &Arc<Inner>, remote: &str, addr: EndpointAddr) -> Result<()
         }
         if stored {
             inner.store_kept();
+            inner.node.tell();
         }
         tokio::select! {
             changed = watching.changed() => changed?,
@@ -1058,14 +1240,26 @@ impl Hub {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(_) => Kept::new(),
         };
+        let settings: Settings = stored(&directory.join("settings.json"));
+        let seen = stored(&directory.join("seen.json"));
         let events = broadcast::channel(256).0;
         let door = Door::new(events.clone());
-        let node = Node::spawn_with(reach, key, port, Some(door.clone())).await?;
+        let node = Node::spawn_with(
+            reach,
+            key,
+            port,
+            Some(door.clone()),
+            settings.relay.clone(),
+            settings.offline,
+        )
+        .await?;
         let inner = Arc::new(Inner {
             node,
             reach,
             directory,
             state: Mutex::new(State {
+                settings,
+                seen,
                 pages,
                 pending: HashMap::new(),
                 space: space.clone(),
@@ -1094,9 +1288,12 @@ impl Hub {
             // empty and asks again.
             inner.hold(&binding.doc, || Ok(Note::empty()))?;
         }
-        let task = tokio::spawn(reconnect(inner.clone()));
+        let running = [
+            tokio::spawn(reconnect(inner.clone())),
+            tokio::spawn(report(inner.clone())),
+        ];
         if let Ok(mut tasks) = inner.tasks.lock() {
-            tasks.push(task.abort_handle());
+            tasks.extend(running.iter().map(tokio::task::JoinHandle::abort_handle));
         }
         Ok(Self { inner })
     }
@@ -1127,6 +1324,11 @@ impl Hub {
     async fn dispatch(&self, request: &Value) -> Result<Value, Value> {
         let inner = &self.inner;
         let op = text_field(request, "op")?;
+        if matches!(op, "join" | "pair-offer" | "pair-join" | "space-peer-add")
+            && inner.state().settings.offline
+        {
+            return Err(failure("you are working offline; go online first"));
+        }
         match op {
             "info" => Ok(json!({ "ok": true, "id": inner.node.id().to_string() })),
             "open" => {
@@ -1221,6 +1423,36 @@ impl Hub {
                 Ok(json!({ "ok": true, "live": false }))
             }
             "space" => Ok(inner.summary()),
+            "sync-now" => {
+                self.network_changed().await;
+                // Wakes the always-on peers' tasks as well.
+                inner.edits.send_modify(|count| *count += 1);
+                inner.relink.notify_one();
+                Ok(inner.summary())
+            }
+            "sync-offline" => {
+                let offline = request
+                    .get("offline")
+                    .and_then(Value::as_bool)
+                    .ok_or_else(|| failure("missing field: offline"))?;
+                inner.state().settings.offline = offline;
+                if offline {
+                    inner.door.shut();
+                }
+                self.settings_changed().await
+            }
+            "sync-relay" => {
+                let address = text_field(request, "address")?.trim();
+                let relay = if address.is_empty() {
+                    None
+                } else {
+                    Some(parse_relay(address).ok_or_else(|| {
+                        failure("that is not a relay address; it looks like relay.example.com")
+                    })?)
+                };
+                inner.state().settings.relay = relay;
+                self.settings_changed().await
+            }
             "space-start" => {
                 self.start_space()?;
                 Ok(inner.summary())
@@ -1754,6 +1986,17 @@ impl Hub {
         }
     }
 
+    async fn settings_changed(&self) -> Result<Value, Value> {
+        let inner = &self.inner;
+        inner.store_settings().map_err(failure)?;
+        let Settings { offline, relay } = inner.state().settings.clone();
+        inner.node.configure(offline, relay).await;
+        if !offline {
+            inner.relink.notify_one();
+        }
+        Ok(inner.summary())
+    }
+
     /// Tells the node that its connections may be dead, as after a
     /// suspended app returns, so that it looks for the devices again at once.
     pub async fn network_changed(&self) {
@@ -2167,10 +2410,7 @@ mod tests {
     async fn paired_devices_sync_every_page_without_sharing_each() {
         let a = Hub::start(scratch("a"), Reach::Direct).await.unwrap();
         let b = Hub::start(scratch("b"), Reach::Direct).await.unwrap();
-        assert_eq!(
-            a.handle(&json!({ "op": "space" })).await,
-            json!({ "ok": true, "paired": false })
-        );
+        assert_eq!(ask(&a, json!({ "op": "space" })).await["paired"], false);
         // a has a page before pairing; the app puts it on the list.
         ask(&a, json!({ "op": "space-start" })).await;
         let added = ask(
@@ -2231,6 +2471,131 @@ mod tests {
         assert_eq!(summary["devices"], 1);
         a.shutdown().await;
         b.shutdown().await;
+    }
+
+    /// Waits until how syncing is going is as `wanted` says.
+    async fn sync_is(hub: &Hub, what: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+        let mut last = Value::Null;
+        for _ in 0..1000 {
+            last = ask(hub, json!({ "op": "space" })).await;
+            if wanted(&last["sync"]) {
+                return last;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("never {what}: {last}");
+    }
+
+    fn synced(sync: &Value) -> bool {
+        sync["reach"] == 1 && sync["waiting"] == 0
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn working_offline_stops_syncing_until_told_otherwise() {
+        let (at_a, at_b) = (scratch("a"), scratch("b"));
+        let a = Hub::start(&at_a, Reach::Direct).await.unwrap();
+        let b = Hub::start(&at_b, Reach::Direct).await.unwrap();
+        let alone = ask(&a, json!({ "op": "space" })).await;
+        assert_eq!(alone["sync"]["reach"], 0);
+        ask(&a, json!({ "op": "space-start" })).await;
+        let add = json!({ "op": "space-add", "page": "one", "kind": "page", "source": "* One\n" });
+        ask(&a, add).await;
+        pair(&a, &b).await;
+        sync_is(&a, "synced", synced).await;
+        sync_is(&b, "synced", synced).await;
+        let doc = listed(&b, "page", 1).await.remove(0);
+        doc_text(&b, &doc, "* One\n").await;
+        // Long enough for the device to be noticed.
+        tokio::time::sleep(REPORT_DELAY * 3).await;
+
+        let mut events = a.events();
+        let off = ask(&a, json!({ "op": "sync-offline", "offline": true })).await;
+        assert_eq!(off["sync"]["offline"], true);
+        assert_eq!(event(&mut events, "sync").await["sync"]["offline"], true);
+        sync_is(&a, "apart", |sync| sync["reach"] == 0).await;
+        sync_is(&b, "apart", |sync| sync["reach"] == 0).await;
+        let left = ask(&b, json!({ "op": "space" })).await;
+        assert!(left["others"][0]["seen"].as_u64().unwrap() > 1_600_000_000);
+        let edit = json!({
+            "op": "edit", "page": "one", "base": ask(&a, json!({ "op": "open", "page": "one" })).await["version"],
+            "start": 6, "delete": 0, "insert": "offline\n",
+        });
+        ask(&a, edit).await;
+        // Nor does pairing go on behind its back.
+        let offer = json!({ "op": "pair-offer", "name": "A" });
+        assert_eq!(a.handle(&offer).await["ok"], false);
+        // The other device keeps trying: longer than it waits between tries.
+        tokio::time::sleep(RETRY + Duration::from_millis(500)).await;
+        doc_text(&b, &doc, "* One\n").await;
+
+        // It stays that way over a restart.
+        a.shutdown().await;
+        let a = Hub::start(&at_a, Reach::Direct).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let still = ask(&a, json!({ "op": "space" })).await;
+        assert_eq!(still["sync"]["offline"], true);
+        assert_eq!(still["sync"]["reach"], 0);
+
+        ask(&a, json!({ "op": "sync-offline", "offline": false })).await;
+        ask(&a, json!({ "op": "sync-now" })).await;
+        doc_text(&b, &doc, "* One\noffline\n").await;
+        sync_is(&a, "synced again", synced).await;
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_always_on_peer_counts_once_it_has_everything() {
+        let a = Hub::start(scratch("a"), Reach::Direct).await.unwrap();
+        let keeper = crate::blind::Keeper::start(scratch("keeper"), Reach::Direct, None)
+            .await
+            .unwrap();
+        ask(&a, json!({ "op": "space-start" })).await;
+        ask(&a, json!({ "op": "space-peer-add", "code": keeper.code() })).await;
+        let add = json!({ "op": "space-add", "page": "one", "kind": "page", "source": "* One\n" });
+        let added = ask(&a, add).await;
+        sync_is(&a, "kept", synced).await;
+        ask(
+            &a,
+            json!({ "op": "edit", "page": "one", "base": added["version"], "start": 0, "delete": 0, "insert": "x" }),
+        )
+        .await;
+        // It is left there a moment later, and not called synced before.
+        let just = ask(&a, json!({ "op": "space" })).await;
+        assert_eq!(just["sync"]["waiting"], 1);
+        sync_is(&a, "kept again", synced).await;
+        a.shutdown().await;
+        keeper.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_relay_is_checked_and_remembered() {
+        let at = scratch("a");
+        let a = Hub::start(&at, Reach::Direct).await.unwrap();
+        let set = |address: &str| json!({ "op": "sync-relay", "address": address });
+        for bad in [
+            "not a host",
+            "ftp://relay.example.com",
+            "https://me@relay.example.com",
+            "https://",
+        ] {
+            assert_eq!(a.handle(&set(bad)).await["ok"], false, "{bad}");
+        }
+        let own = ask(&a, set(" relay.example.com ")).await["sync"]["relay"]["own"].clone();
+        assert!(
+            own.as_str()
+                .unwrap()
+                .starts_with("https://relay.example.com"),
+            "{own}"
+        );
+        a.shutdown().await;
+        let a = Hub::start(&at, Reach::Direct).await.unwrap();
+        assert_eq!(
+            ask(&a, json!({ "op": "space" })).await["sync"]["relay"]["own"],
+            own
+        );
+        assert_eq!(ask(&a, set("")).await["sync"]["relay"]["own"], Value::Null);
+        a.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

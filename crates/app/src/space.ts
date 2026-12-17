@@ -12,13 +12,27 @@
 import type { LiveLink, LiveResponse } from "./live";
 import type { PageDoc, PageKind, PagesApi } from "./pages";
 
+/** How syncing is going; see `crates/p2p/src/live.rs`. */
+export interface SyncInfo {
+  /** The person chose to work offline. */
+  offline: boolean;
+  /** How many devices and always-on peers are connected. */
+  reach: number;
+  /** How many notes one of those is not known to have as they are here. */
+  waiting: number;
+  relay: { own: string | null; connected: boolean };
+}
+
 export interface SpaceInfo {
+  /** False once the hub went away, until it answers again. */
+  reachable: boolean;
+  sync: SyncInfo;
   paired: boolean;
   /** What this device is called; `null` until it was given a name. */
   name: string | null;
   /** Your other devices. */
   devices: number;
-  others: { id: string; name: string | null; linked: boolean }[];
+  others: { id: string; name: string | null; linked: boolean; /** Seconds since 1970. */ seen?: number | null }[];
   /** How many of them are connected now. */
   linked: number;
   /** Always-on peers: they keep changes for devices that are away. */
@@ -80,7 +94,9 @@ interface Known {
   version: string;
 }
 
-const UNPAIRED: SpaceInfo = {
+export const UNPAIRED: SpaceInfo = {
+  reachable: true,
+  sync: { offline: false, reach: 0, waiting: 0, relay: { own: null, connected: false } },
   paired: false,
   name: null,
   devices: 0,
@@ -131,7 +147,10 @@ export class SpaceSync {
         this.reconcileSoon(RECONCILE_DELAY_MS);
       } else if (event.event === "changed" && event.page && this.bound.has(event.page)) {
         this.pullSoon(event.page);
+      } else if (event.event === "sync" && event.sync) {
+        this.setInfo({ ...this.info, reachable: true, sync: event.sync as SyncInfo });
       } else if (event.event === "closed") {
+        this.setInfo({ ...this.info, reachable: false });
         // The hub went away and may come back with changes.
         this.reconcileSoon(RETRY_MS);
       }
@@ -183,8 +202,11 @@ export class SpaceSync {
   private takeInfo(answer: LiveResponse): Listed[] {
     const listed = answer.paired ? ((answer.pages as Listed[] | undefined) ?? []) : [];
     this.gone = answer.paired ? ((answer.gone as string[] | undefined) ?? []) : [];
-    const info: SpaceInfo = answer.paired
+    const sync = (answer.sync as SyncInfo | undefined) ?? UNPAIRED.sync;
+    this.setInfo(answer.paired
       ? {
+          reachable: true,
+          sync,
           paired: true,
           name: typeof answer.name === "string" ? answer.name : null,
           devices: Number(answer.devices ?? 0),
@@ -194,11 +216,29 @@ export class SpaceSync {
           peersLinked: Number(answer.peers_linked ?? 0),
           pages: listed.length,
         }
-      : UNPAIRED;
-    const changed = JSON.stringify(info) !== JSON.stringify(this.info);
-    this.info = info;
-    if (changed) this.hooks.onInfo(info);
+      : { ...UNPAIRED, sync });
     return listed;
+  }
+
+  private setInfo(info: SpaceInfo): void {
+    if (JSON.stringify(info) === JSON.stringify(this.info)) return;
+    this.info = info;
+    this.hooks.onInfo(info);
+  }
+
+  /** Looks for the other devices at once. */
+  async syncNow(): Promise<void> {
+    this.takeInfo(await this.ask({ op: "sync-now" }));
+  }
+
+  /** Stops syncing, or goes on. */
+  async setOffline(offline: boolean): Promise<void> {
+    this.takeInfo(await this.ask({ op: "sync-offline", offline }));
+  }
+
+  /** Uses this relay, or the public ones when it is empty. */
+  async setRelay(address: string): Promise<void> {
+    this.takeInfo(await this.ask({ op: "sync-relay", address }));
   }
 
   /**

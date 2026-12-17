@@ -68,7 +68,7 @@ at `http://127.0.0.1:1420/?live=4456`.
 Devices talk to each other directly using [iroh](https://iroh.computer) and
 merge edits with [Automerge](https://automerge.org).
 
-- **My devices,** under Settings → Devices. One device shows a QR code, and the
+- **My devices,** under Settings → Sync and devices. One device shows a QR code, and the
   other scans or pastes it. Both show the same number, and you confirm on the
   first one. The code works once, for five minutes. From then on every page and
   journal day syncs both ways, new pages included. Journal days match by date; a
@@ -98,7 +98,7 @@ docker compose up -d
 docker compose logs                                         # prints the peer's code
 ```
 
-Enter the code it prints under **Always-on peer** in Settings → Devices on one
+Enter the code it prints under **Always-on peer** in Settings → Sync and devices on one
 paired device. The others learn of it by themselves. Anyone who has that code can store
 notes on the peer, so treat it like a password for the peer's disk; it gives no
 access to anyone's notes.

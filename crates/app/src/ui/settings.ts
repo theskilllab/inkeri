@@ -53,7 +53,7 @@ interface Section {
 
 const SECTIONS: Section[] = [
   { id: "appearance", title: "Appearance", lead: "How Inkeri looks on this device." },
-  { id: "devices", title: "Devices", lead: "Keep your notes the same on all your devices. They sync directly with each other." },
+  { id: "devices", title: "Sync and devices", lead: "Keep your notes the same on all your devices. They sync directly with each other." },
   { id: "backup", title: "Backup", lead: "Take your pages out, or bring them in. No network needed." },
 ];
 

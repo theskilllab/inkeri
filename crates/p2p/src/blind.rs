@@ -589,7 +589,7 @@ impl Keeper {
         std::fs::create_dir_all(&directory).map_err(storage)?;
         let key = read_or_make_key(&directory.join("device.key")).map_err(storage)?;
         let store = Arc::new(Store::load(directory).map_err(storage)?);
-        let endpoint = bind(reach, SecretKey::from_bytes(&key), port).await?;
+        let endpoint = bind(reach, SecretKey::from_bytes(&key), port, None).await?;
         let router = Router::builder(endpoint)
             .accept(
                 ALPN,
@@ -802,7 +802,7 @@ mod tests {
     }
 
     async fn device() -> Endpoint {
-        bind(Reach::Direct, SecretKey::generate(), None)
+        bind(Reach::Direct, SecretKey::generate(), None, None)
             .await
             .unwrap()
     }

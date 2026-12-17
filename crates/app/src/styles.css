@@ -690,6 +690,8 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
 }
 
 .week-day {
+  /* The dot of a day with an entry is placed in it. */
+  position: relative;
   width: 100%;
   border: none;
   background: transparent;
@@ -1030,15 +1032,150 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
   font-weight: 500;
 }
 
+/* For screen readers; the sync button shows the same to everyone else. */
 .save-state {
-  flex: none;
-  margin-right: var(--s2);
-  color: var(--muted);
-  font: 400 0.8571rem var(--mono);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
-.save-state[data-state="error"] {
+.sync-button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  height: 32px;
+  padding: 0 var(--s2);
+  border: none;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--muted);
+  font: 400 0.8571rem var(--mono);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sync-button .ico {
+  width: 16px;
+  height: 16px;
+}
+
+.sync-button[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.sync-button[data-sync="ok"] .ico {
+  color: var(--kw-done-fg);
+}
+
+.sync-button[data-sync="busy"] .ico {
+  color: var(--accent);
+  animation: sync-turn 1s linear infinite;
+}
+
+.sync-button:is([data-sync="off"], [data-sync="bad"]) .ico,
+.sync-button[data-sync="bad"] {
   color: var(--late);
+}
+
+@keyframes sync-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sync-panel {
+  position: fixed;
+  z-index: 40;
+  top: var(--top);
+  left: var(--left);
+  width: min(320px, calc(100vw - 16px));
+  max-height: var(--room);
+  padding: var(--s1);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+}
+
+.sync-panel[hidden] {
+  display: none;
+}
+
+.sync-say {
+  margin: 0;
+  padding: var(--s2);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.sync-problem {
+  margin: 0;
+  padding: var(--s2);
+  color: var(--late);
+}
+
+.sync-heading {
+  margin: 0;
+  padding: var(--s2) var(--s2) var(--s1);
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+
+.sync-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2);
+}
+
+.sync-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+}
+
+.sync-dot[data-on="true"] {
+  border-color: var(--kw-done-fg);
+  background: var(--kw-done-fg);
+}
+
+.sync-row-text {
+  display: grid;
+  min-width: 0;
+}
+
+.sync-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-row-state {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+.sync-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding: var(--s2);
+}
+
+.sync-buttons .ghost {
+  min-height: 32px;
+  padding: 0 var(--s3);
+  font-size: var(--fs-small);
 }
 
 .pane-switches {
@@ -1061,6 +1198,7 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
 }
 
 @media (any-hover: hover) {
+  .sync-button:hover,
   .live-button:hover {
     background: var(--hover);
   }
@@ -1183,8 +1321,42 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
   }
 
   .live-label,
-  .save-state[data-state="saved"] {
+  .sync-label {
     display: none;
+  }
+
+  .sync-button {
+    justify-content: center;
+    min-width: 32px;
+  }
+
+  /* A sheet from the bottom edge. */
+  .sync-panel {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: 70vh;
+    padding: var(--s2) var(--s2) calc(var(--s3) + var(--safe-bottom));
+    border-width: 1px 0 0;
+    border-radius: 12px 12px 0 0;
+    box-shadow: 0 0 0 100vmax var(--scrim, rgb(0 0 0 / 32%));
+  }
+
+  .sync-panel::before {
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: var(--s1) auto var(--s2);
+    border-radius: 2px;
+    background: var(--line);
+    content: "";
+  }
+
+  .sync-buttons .ghost {
+    flex: 1;
+    min-height: 44px;
   }
 }
 
@@ -2224,7 +2396,6 @@ button.ghost:disabled {
   display: none;
 }
 
-.app[data-settings="open"] .save-state,
 .app[data-settings="open"] .pane-switches {
   display: none;
 }
@@ -2428,7 +2599,6 @@ button.ghost:disabled {
   display: none;
 }
 
-.app[data-agenda="open"] .save-state,
 .app[data-agenda="open"] .pane-switches {
   display: none;
 }
@@ -3342,7 +3512,7 @@ html[data-covered] {
   }
 }
 
-/* Settings → Devices */
+/* Settings → Sync and devices */
 
 .devices-control {
   flex-wrap: wrap;
@@ -3356,10 +3526,10 @@ html[data-covered] {
   min-width: 0;
 }
 
+/* As high as the button beside it. */
 .devices-input {
   flex: 1;
   min-width: 0;
-  height: 34px;
   padding: 0 var(--s2);
   border: 1px solid var(--line);
   border-radius: var(--r);
@@ -3433,12 +3603,14 @@ html[data-covered] {
 @container (max-width: 639px) {
   .devices .settings-row {
     flex-direction: column;
+    align-items: stretch;
+    gap: var(--s2);
   }
 
   .devices .settings-row-control {
     justify-content: flex-start;
     flex-basis: auto;
-    width: 100%;
+    max-width: none;
   }
 }
 
@@ -3678,6 +3850,7 @@ html[data-scanning] body > :not(.scan-view) {
     .palette-row,
     .phone-bar button,
     .live-button,
+    .sync-button,
     .agenda-status,
     .schedule-quick-button
   ):active:not(:disabled),

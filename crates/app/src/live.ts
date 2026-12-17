@@ -24,6 +24,8 @@ export interface LiveEvent {
   device?: string;
   name?: string;
   number?: string;
+  /** How syncing is going; see `SyncInfo` in `space.ts`. */
+  sync?: unknown;
   ok?: boolean;
   error?: string;
 }

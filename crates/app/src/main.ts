@@ -14,7 +14,9 @@ import type { LiveLink, LiveResponse } from "./live";
 import { createDevicesPanel } from "./ui/devices";
 import { scanCode } from "./scan";
 import { createLivePanel, type LivePanel } from "./ui/live";
-import { SpaceSync, type Bound } from "./space";
+import { SpaceSync, UNPAIRED, type Bound } from "./space";
+import type { SaveState } from "./sync-state";
+import { createSyncButton, type SyncButton } from "./ui/sync-button";
 import { applyImport, previewImport } from "./import";
 import type { AgendaItem, PageDoc, PagesApi, PageSummary } from "./pages";
 import type { Diagnostic, OrgDocument } from "./types";
@@ -137,6 +139,7 @@ let liveShare: { code: string; peers: number; offline: boolean; personal: boolea
 // Pairing with the person's own devices; exists once the hub is reachable.
 let space: SpaceSync | null = null;
 let liveAvailable = true;
+let syncButton: SyncButton | null = null;
 let livePanel: LivePanel | null = null;
 const devicesPanel = createDevicesPanel({
   onOpen: async () => {
@@ -151,6 +154,9 @@ const devicesPanel = createDevicesPanel({
   onJoin: joinPairing,
   onLeave: async () => space?.leave(),
   onRename: async (name) => (await reachSpace()).rename(name),
+  onSyncNow: async () => (await reachSpace()).syncNow(),
+  onOffline: async (offline) => (await reachSpace()).setOffline(offline),
+  onRelay: async (address) => (await reachSpace()).setRelay(address),
   onPeerAdd: async (code) => void (await (await reachSpace()).addPeer(code)),
   scan: isTauri && isIos ? scanCode : null,
 });
@@ -328,6 +334,7 @@ function setSaveState(
   if (detail) status.title = detail;
   else if (state === "dirty") status.title = "Changes are not saved yet";
   else if (state === "saved") status.title = "";
+  renderSync();
 }
 
 function pageTitle(value: string): string {
@@ -1204,15 +1211,43 @@ function renderLive(): void {
     hasPage: activePageId !== null,
     journal: journalDate !== null,
     share: liveShare,
-    paired: info?.paired ?? false,
   });
   devicesPanel.render({
     available: liveAvailable,
-    paired: info?.paired ?? false,
     name: info?.name ?? defaultDeviceName(),
-    others: info?.others ?? [],
-    peers: info?.peers ?? 0,
-    peersLinked: info?.peersLinked ?? 0,
+    space: info ?? UNPAIRED,
+  });
+  renderSync();
+}
+
+/** How long one's own relay may take to answer before that is worth a word. */
+const RELAY_PATIENCE_MS = 8000;
+let relayLost = false;
+let relayTimer = 0;
+let lastSynced: Date | null = null;
+
+function renderSync(): void {
+  const info = space?.info ?? UNPAIRED;
+  const { sync } = info;
+  if (sync.relay.own === null || sync.relay.connected || sync.offline) {
+    window.clearTimeout(relayTimer);
+    relayTimer = 0;
+    relayLost = false;
+  } else if (!relayTimer) {
+    relayTimer = window.setTimeout(() => {
+      relayLost = true;
+      renderSync();
+    }, RELAY_PATIENCE_MS);
+  }
+  const save = (status.dataset.state as SaveState | undefined) ?? "saved";
+  if (save === "saved" && info.reachable && sync.reach > 0 && sync.waiting === 0) lastSynced = new Date();
+  syncButton?.render({
+    save,
+    saveDetail: status.title,
+    space: info,
+    shared: liveShare !== null && !liveShare.personal,
+    relayLost,
+    lastSynced,
   });
 }
 
@@ -2297,8 +2332,13 @@ function bindShell(): void {
     onShare: shareLivePage,
     onJoin: joinLivePage,
     onStop: stopLivePage,
-    onDevices: () => openSettings("devices"),
     onCopyDay: copyJournalDayToPage,
+  });
+  syncButton = createSyncButton(element<HTMLButtonElement>("sync-button"), {
+    onOpen: () => void space?.reconcile(),
+    onSyncNow: async () => (await reachSpace()).syncNow(),
+    onOffline: async (offline) => (await reachSpace()).setOffline(offline),
+    onSettings: () => openSettings("devices"),
   });
   const known = knownLiveLink();
   if (known) useLiveLink(known);

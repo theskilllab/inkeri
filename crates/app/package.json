@@ -20,7 +20,7 @@
     "test:import": "node --test scripts/import.test.mjs",
     "test:live": "node --test scripts/live.test.mjs",
     "test:live-app": "node scripts/live-app-check.mjs",
-    "test:space": "node --test scripts/space.test.mjs",
+    "test:space": "node --test scripts/space.test.mjs scripts/sync-state.test.mjs",
     "test:space-app": "node scripts/space-app-check.mjs",
     "test:desktop": "node scripts/desktop-app-check.mjs"
   },

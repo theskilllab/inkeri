@@ -10,13 +10,14 @@
 //! iroh encrypts the connection from one device to the other; for a machine
 //! that keeps notes without being able to read them, see [`crate::blind`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use automerge::{ChangeHash, sync};
 use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
-use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey};
 use tokio::sync::{mpsc, watch};
 
 use crate::note::{Note, NoteError, Spliced};
@@ -41,6 +42,8 @@ pub enum PeerError {
     Bind(String),
     #[error("could not connect: {0}")]
     Connect(String),
+    #[error("this device is working offline")]
+    Paused,
     #[error("this device does not hold a note named {0}")]
     NoSuchNote(String),
     #[error(transparent)]
@@ -60,14 +63,27 @@ struct Shared {
     version: watch::Sender<u64>,
     /// The devices this note is syncing with right now.
     links: watch::Sender<Vec<EndpointId>>,
+    /// The sessions whose other side is known to have exactly this version.
+    agreed: Mutex<HashMap<u64, EndpointId>>,
+    /// The node's; see [`Node::news`].
+    news: News,
+}
+
+/// Goes up whenever a note, a link or what another device has changes.
+type News = Arc<watch::Sender<u64>>;
+
+fn tell(news: &News) {
+    news.send_modify(|count| *count += 1);
 }
 
 impl Shared {
-    fn new(note: Note) -> Arc<Self> {
+    fn new(note: Note, news: News) -> Arc<Self> {
         Arc::new(Self {
             note: Mutex::new(note),
             version: watch::channel(0).0,
             links: watch::channel(Vec::new()).0,
+            agreed: Mutex::default(),
+            news,
         })
     }
 
@@ -77,6 +93,7 @@ impl Shared {
 
     fn bump(&self) {
         self.version.send_modify(|version| *version += 1);
+        tell(&self.news);
     }
 }
 
@@ -84,22 +101,46 @@ impl Shared {
 struct Linked {
     shared: Arc<Shared>,
     remote: EndpointId,
+    session: u64,
 }
 
 impl Linked {
     fn new(shared: Arc<Shared>, remote: EndpointId) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         shared.links.send_modify(|links| links.push(remote));
-        Self { shared, remote }
+        tell(&shared.news);
+        Self {
+            shared,
+            remote,
+            session: NEXT.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+
+    /// Notes whether the other side has what this one has.
+    fn agrees(&self, same: bool) {
+        let changed = {
+            let mut agreed = lock(&self.shared.agreed);
+            if same {
+                agreed.insert(self.session, self.remote).is_none()
+            } else {
+                agreed.remove(&self.session).is_some()
+            }
+        };
+        if changed {
+            tell(&self.shared.news);
+        }
     }
 }
 
 impl Drop for Linked {
     fn drop(&mut self) {
+        lock(&self.shared.agreed).remove(&self.session);
         self.shared.links.send_modify(|links| {
             if let Some(index) = links.iter().position(|id| *id == self.remote) {
                 links.remove(index);
             }
         });
+        tell(&self.shared.news);
     }
 }
 
@@ -253,6 +294,15 @@ impl Handle {
         links
     }
 
+    /// Whether `device` is linked and known to have exactly this version.
+    pub fn agrees_with(&self, device: &EndpointId) -> bool {
+        lock(&self.shared.agreed).values().any(|id| id == device)
+    }
+
+    pub fn version(&self) -> Vec<ChangeHash> {
+        self.shared.note().heads()
+    }
+
     /// Changes whenever a device starts or stops syncing this note.
     pub fn link_changes(&self) -> watch::Receiver<Vec<EndpointId>> {
         self.shared.links.subscribe()
@@ -270,11 +320,16 @@ pub struct Node {
     notes: Arc<Notes>,
     dialled: Arc<Dialled>,
     router: Router,
+    paused: Arc<watch::Sender<bool>>,
+    news: News,
+    /// The relays in use, when this node uses any.
+    relays: Arc<tokio::sync::Mutex<Option<RelayMap>>>,
 }
 
 #[derive(Debug, Clone)]
 struct Handler {
     notes: Arc<Notes>,
+    paused: watch::Receiver<bool>,
 }
 
 impl ProtocolHandler for Handler {
@@ -282,7 +337,16 @@ impl ProtocolHandler for Handler {
         let remote = connection.remote_id();
         // One connection carries every note the two devices share, each on
         // its own stream.
-        while let Ok((send, mut recv)) = connection.accept_bi().await {
+        let mut paused = self.paused.clone();
+        loop {
+            let stream = tokio::select! {
+                stream = connection.accept_bi() => stream,
+                _ = paused.wait_for(|paused| *paused) => {
+                    connection.close(0u32.into(), b"offline");
+                    break;
+                }
+            };
+            let Ok((send, mut recv)) = stream else { break };
             let notes = self.notes.clone();
             tokio::spawn(async move {
                 // The other device says which note the stream is for first.
@@ -294,12 +358,20 @@ impl ProtocolHandler for Handler {
                 };
                 let shared = lock(&notes).get(&name).cloned();
                 if let Some(shared) = shared {
-                    let _linked = Linked::new(shared.clone(), remote);
-                    session(shared, send, recv).await;
+                    session(&Linked::new(shared, remote), send, recv).await;
                 }
             });
         }
         Ok(())
+    }
+}
+
+/// The relays to use: none while paused, so that nothing is contacted.
+fn relay_map(own: Option<RelayUrl>, paused: bool) -> RelayMap {
+    match (paused, own) {
+        (true, _) => RelayMap::empty(),
+        (false, Some(url)) => RelayMap::from(url),
+        (false, None) => iroh::endpoint::default_relay_mode().relay_map(),
     }
 }
 
@@ -308,9 +380,16 @@ pub(crate) async fn bind(
     reach: Reach,
     key: SecretKey,
     port: Option<u16>,
+    relays: Option<RelayMap>,
 ) -> Result<Endpoint, PeerError> {
     let mut builder = match reach {
-        Reach::Internet => Endpoint::builder(presets::N0),
+        Reach::Internet => {
+            let builder = Endpoint::builder(presets::N0);
+            match relays {
+                Some(relays) => builder.relay_mode(RelayMode::Custom(relays)),
+                None => builder,
+            }
+        }
         Reach::Direct => Endpoint::builder(presets::Minimal),
     };
     if let Some(port) = port {
@@ -339,23 +418,29 @@ impl Node {
         key: SecretKey,
         port: Option<u16>,
     ) -> Result<Self, PeerError> {
-        Self::spawn_with(reach, key, port, None).await
+        Self::spawn_with(reach, key, port, None, None, false).await
     }
 
-    /// [`Node::spawn_on`] that also lets new devices ask at `door`.
+    /// [`Node::spawn_on`] that also lets new devices ask at `door`, uses
+    /// `relay` in the place of the public ones, and may start paused.
     pub(crate) async fn spawn_with(
         reach: Reach,
         key: SecretKey,
         port: Option<u16>,
         door: Option<pair::Door>,
+        relay: Option<RelayUrl>,
+        paused: bool,
     ) -> Result<Self, PeerError> {
-        let endpoint = bind(reach, key, port).await?;
+        let relays = (reach == Reach::Internet).then(|| relay_map(relay, paused));
+        let endpoint = bind(reach, key, port, relays.clone()).await?;
+        let paused = Arc::new(watch::channel(paused).0);
         let host = endpoint.id();
         let notes = Arc::new(Notes::default());
         let mut router = Router::builder(endpoint).accept(
             ALPN,
             Handler {
                 notes: notes.clone(),
+                paused: paused.subscribe(),
             },
         );
         if let Some(door) = door {
@@ -366,7 +451,57 @@ impl Node {
             notes,
             dialled: Arc::default(),
             router,
+            paused,
+            news: Arc::new(watch::channel(0).0),
+            relays: Arc::new(tokio::sync::Mutex::new(relays)),
         })
+    }
+
+    /// Goes up whenever a note, a link or what another device has changes.
+    pub fn news(&self) -> watch::Receiver<u64> {
+        self.news.subscribe()
+    }
+
+    /// For changes the node does not see itself.
+    pub(crate) fn tell(&self) {
+        tell(&self.news);
+    }
+
+    /// True while the node neither dials other devices nor answers them.
+    pub fn paused(&self) -> watch::Receiver<bool> {
+        self.paused.subscribe()
+    }
+
+    /// Pauses or goes on, and uses `relay`, or the public ones without it.
+    pub async fn configure(&self, paused: bool, relay: Option<RelayUrl>) {
+        self.paused.send_replace(paused);
+        if paused {
+            let slots: Vec<_> = lock(&self.dialled).values().cloned().collect();
+            for slot in slots {
+                // One that is being dialled closes itself when it is done.
+                if let Ok(mut slot) = slot.try_lock()
+                    && let Some(connection) = slot.take()
+                {
+                    connection.close(0u32.into(), b"offline");
+                }
+            }
+        }
+        let mut current = self.relays.lock().await;
+        if let Some(before) = current.as_mut() {
+            let next = relay_map(relay, paused);
+            let endpoint = self.router.endpoint();
+            let (old, new): (HashSet<RelayUrl>, HashSet<RelayUrl>) = (before.urls(), next.urls());
+            for url in old.difference(&new) {
+                endpoint.remove_relay(url).await;
+            }
+            for url in new.difference(&old) {
+                if let Some(config) = next.get(url) {
+                    endpoint.insert_relay(url.clone(), config).await;
+                }
+            }
+            *before = next;
+        }
+        self.tell();
     }
 
     /// The endpoint, for other protocols this device speaks as a caller.
@@ -395,7 +530,7 @@ impl Node {
     pub fn open(&self, name: &str, note: Note) -> Handle {
         let shared = lock(&self.notes)
             .entry(name.to_owned())
-            .or_insert_with(|| Shared::new(note))
+            .or_insert_with(|| Shared::new(note, self.news.clone()))
             .clone();
         Handle { shared }
     }
@@ -421,6 +556,9 @@ impl Node {
         addr: impl Into<EndpointAddr>,
         name: &str,
     ) -> Result<(), PeerError> {
+        if *self.paused.borrow() {
+            return Err(PeerError::Paused);
+        }
         let shared = lock(&self.notes)
             .get(name)
             .cloned()
@@ -439,6 +577,10 @@ impl Node {
                         .connect(addr, ALPN)
                         .await
                         .map_err(|error| PeerError::Connect(error.to_string()))?;
+                    if *self.paused.borrow() {
+                        connection.close(0u32.into(), b"offline");
+                        return Err(PeerError::Paused);
+                    }
                     *slot = Some(connection.clone());
                     connection
                 }
@@ -455,9 +597,9 @@ impl Node {
         write_frame(&mut send, name.as_bytes())
             .await
             .map_err(PeerError::Connect)?;
-        let linked = Linked::new(shared.clone(), remote);
+        let linked = Linked::new(shared, remote);
         tokio::spawn(async move {
-            session(shared, send, recv).await;
+            session(&linked, send, recv).await;
             drop(linked);
             // The stream needs its connection for as long as it runs.
             drop(connection);
@@ -576,7 +718,8 @@ pub(crate) async fn read_frame(recv: &mut RecvStream, limit: usize) -> Result<Ve
 ///
 /// Each round sends every message Automerge has for the other side, then
 /// waits for either a message from them or a local change.
-async fn session(shared: Arc<Shared>, mut send: SendStream, mut recv: RecvStream) {
+async fn session(linked: &Linked, mut send: SendStream, mut recv: RecvStream) {
+    let shared = &linked.shared;
     // Frames are read on their own task: a half-read frame must not be
     // dropped when the loop below is woken by a local change instead.
     let (frames, mut inbox) = mpsc::channel::<Vec<u8>>(16);
@@ -602,6 +745,14 @@ async fn session(shared: Arc<Shared>, mut send: SendStream, mut recv: RecvStream
                 break 'session;
             }
         }
+        linked.agrees({
+            let sorted = |mut heads: Vec<ChangeHash>| {
+                heads.sort_unstable();
+                heads
+            };
+            let ours = shared.note().heads();
+            state.their_heads.clone().map(sorted) == Some(sorted(ours))
+        });
         tokio::select! {
             frame = inbox.recv() => {
                 let Some(frame) = frame else { break };
