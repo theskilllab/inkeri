@@ -14,6 +14,8 @@ export interface ScheduleOptions {
   title: string;
   /** `date` only asks for a day, to write it in the text. */
   mode: "heading" | "line" | "date";
+  /** What the button that saves says. */
+  confirm?: string;
   scheduled: string | null;
   deadline: string | null;
   /** Segment to show first; defaults to whichever date exists. */
@@ -57,7 +59,7 @@ export function openSchedule(options: ScheduleOptions): void {
   host.id = "schedule-layer";
   const popover = create("div", "schedule-popover");
   popover.setAttribute("role", "dialog");
-  popover.setAttribute("aria-label", options.mode === "date" ? "Insert a date" : "Schedule");
+  popover.setAttribute("aria-label", options.mode === "date" ? options.title : "Schedule");
   host.append(popover);
 
   const heading = create("p", "schedule-title", options.title || "Untitled");
@@ -127,7 +129,7 @@ export function openSchedule(options: ScheduleOptions): void {
   const primary = create(
     "button",
     "schedule-primary",
-    { line: "Schedule", heading: "Save", date: "Insert" }[options.mode],
+    options.confirm ?? { line: "Schedule", heading: "Save", date: "Insert" }[options.mode],
   );
   primary.type = "button";
   footer.append(cancel, primary);

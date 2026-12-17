@@ -45,7 +45,8 @@ function build(doc: PMNode): DecorationSet {
       return;
     }
     depth = node.attrs.level as number;
-    const text = node.textContent;
+    // One character for what is not text, as positions count it.
+    const text = node.textBetween(0, node.content.size, undefined, "\ufffc");
     // Positions in the text are positions in the node: headings hold only text.
     for (const match of text.matchAll(/\[(?:\d*\/\d*|\d*%)\]/g)) {
       const start = offset + 1 + match.index;

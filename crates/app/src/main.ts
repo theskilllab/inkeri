@@ -1,6 +1,6 @@
 import "./styles.css";
 import { createDocEditor } from "./doc/editor";
-import type { DocEditor, ScheduleRequest, TextStyle } from "./doc/editor";
+import type { DocEditor, ScheduleRequest, StampRequest, TextStyle } from "./doc/editor";
 import "./doc/doc.css";
 import { OrgClient } from "./org";
 import { pagesApi } from "./pages";
@@ -116,6 +116,8 @@ let pageEditor: DocEditor | null = null;
 let pageEditorKey = "";
 let detachSlash: (() => void) | null = null;
 let detachSelectionBar: (() => void) | null = null;
+/** Takes away the offer to make the line of a date a heading. */
+let dropHeadingOffer: (() => void) | null = null;
 // Live editing of the open page (see `live.ts`). `live` is how the hub is
 // reached; `liveNote` exists while the open page is shared.
 let live: LiveLink | null = null;
@@ -907,6 +909,7 @@ function mountPageEditor(): void {
   detachLive();
   detachSlash?.();
   detachSelectionBar?.();
+  dropHeadingOffer?.();
   pageEditor?.destroy();
   editorHost.replaceChildren();
   pageEditorKey = key;
@@ -916,6 +919,7 @@ function mountPageEditor(): void {
     onChange: onPageEdited,
     onHeading: (index) => setActiveHeading(index),
     onSchedule: schedulePageHeading,
+    onStamp: askForOtherDate,
     onOpenLink: (target) => void openLink(target),
     onCopyBlock: (text) => void copyText(text, "Code copied."),
   });
@@ -1508,11 +1512,38 @@ function askForDate(editor: DocEditor): void {
     deadline: null,
     onSave: ({ date }) => {
       if (!date || editor !== pageEditor) return;
-      editor.insertText(`<${date} ${weekdayShort(date)}> `);
+      const makeHeading = editor.insertStamp(`<${date} ${weekdayShort(date)}>`);
       // In org an agenda entry is always a heading.
-      if (!editor.underHeading()) showToast("Dates show in the agenda when they are under a heading.");
+      dropHeadingOffer?.();
+      if (!makeHeading) return;
+      dropHeadingOffer = showToast("Not in the agenda: there is no heading above this date.", {
+        duration: 12_000,
+        action: {
+          label: "Make this line a heading",
+          run: () => {
+            if (editor === pageEditor) makeHeading();
+          },
+        },
+      });
     },
     onCancel: () => editor.focus(),
+  });
+}
+
+function askForOtherDate({ date, anchor, move }: StampRequest): void {
+  const editor = pageEditor;
+  openSchedule({
+    anchor,
+    title: "Change the date",
+    mode: "date",
+    confirm: "Save",
+    scheduled: date,
+    deadline: null,
+    onSave: (result) => {
+      if (result.date && editor === pageEditor) move(result.date);
+      pageEditor?.focus();
+    },
+    onCancel: () => editor?.focus(),
   });
 }
 

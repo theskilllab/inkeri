@@ -18,13 +18,18 @@
 //! | `doc_edit` | `source`, `keep_prefix`, `keep_suffix`, `nodes`, `carets` | `source`, `prefix`, `suffix`, `nodes`, `carets` |
 //! | `doc_diff` | `source`, `next` | `prefix`, `suffix`, `nodes` |
 //!
-//! Caret offsets are UTF-16 code units into a node's content, which is what
-//! the editor counts in.
+//! A timestamp in a line's text is a node of its own, `stamp`. Its `src` is
+//! the text as written; the rest of its attributes say what to show and are
+//! not read back.
+//!
+//! Caret offsets are UTF-16 code units into a node's content, where a `stamp`
+//! counts as one: what the editor counts in.
 
 use serde_json::{Map, Value, json};
 
 use crate::org::{
-    Atom, Caret, DocNode, RawRole, Run, TodoKeywords, apply_window, diff_docs, parse_doc,
+    Atom, Caret, DocNode, RawRole, Run, Timestamp, TimestampEnd, TimestampKind, TodoKeywords,
+    apply_window, diff_docs, parse_doc, scan_timestamps,
 };
 
 const MARK_NAMES: [&str; 4] = ["bold", "italic", "underline", "strike"];
@@ -42,17 +47,24 @@ pub(crate) fn handle(op: &str, request: &Value) -> Result<Value, String> {
             }))
         }
         "doc_edit" => {
-            let window = request
+            let sent = request
                 .get("nodes")
                 .and_then(Value::as_array)
-                .ok_or("doc_edit requires nodes")?
-                .iter()
-                .map(node_from)
-                .collect::<Result<Vec<_>, _>>()?;
+                .ok_or("doc_edit requires nodes")?;
+            let window = sent.iter().map(node_from).collect::<Result<Vec<_>, _>>()?;
             let carets: Vec<Option<Caret>> = request
                 .get("carets")
                 .and_then(Value::as_array)
-                .map(|carets| carets.iter().map(caret_from).collect())
+                .map(|carets| {
+                    let place = |caret| {
+                        let (node, offset) = caret_from(caret)?;
+                        let offset = sent
+                            .get(node)
+                            .map_or(offset, |node| text_offset(node, offset));
+                        Some((node, offset))
+                    };
+                    carets.iter().map(place).collect()
+                })
                 .unwrap_or_default();
             let change = apply_window(
                 source,
@@ -63,13 +75,33 @@ pub(crate) fn handle(op: &str, request: &Value) -> Result<Value, String> {
                 &keywords,
             )
             .map_err(|error| error.to_string())?;
+            let shown: Vec<Value> = change.nodes.iter().map(node_json).collect();
+            // A caret can also be in a line next to the ones that changed.
+            let place = |(index, offset): Caret| {
+                let offset = match index
+                    .checked_sub(change.prefix)
+                    .and_then(|at| shown.get(at))
+                {
+                    Some(node) => shown_offset(node, offset),
+                    None => parse_doc(&change.source, &keywords)
+                        .nodes
+                        .get(index)
+                        .map_or(offset, |node| shown_offset(&node_json(node), offset)),
+                };
+                (index, offset)
+            };
+            let carets: Vec<Value> = change
+                .carets
+                .iter()
+                .map(|caret| caret_json(&caret.map(place)))
+                .collect();
             Ok(json!({
                 "ok": true,
                 "source": change.source,
                 "prefix": change.prefix,
                 "suffix": change.suffix,
-                "nodes": change.nodes.iter().map(node_json).collect::<Vec<_>>(),
-                "carets": change.carets.iter().map(caret_json).collect::<Vec<_>>(),
+                "nodes": shown,
+                "carets": carets,
             }))
         }
         "doc_diff" => {
@@ -129,7 +161,96 @@ fn caret_json(caret: &Option<Caret>) -> Value {
     }
 }
 
-fn run_json(run: &Run) -> Value {
+/// The text a piece of a line's content stands for: a `stamp` has it in an
+/// attribute.
+fn source_text(child: &Value) -> &str {
+    match text(child, "type") {
+        "stamp" => child.get("attrs").map_or("", |attrs| text(attrs, "src")),
+        _ => text(child, "text"),
+    }
+}
+
+/// How long each piece of a line is in its text and in the editor.
+fn lengths(node: &Value) -> impl Iterator<Item = (usize, usize)> {
+    node.get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|child| {
+            let long = source_text(child).encode_utf16().count();
+            (
+                long,
+                if text(child, "type") == "stamp" {
+                    1
+                } else {
+                    long
+                },
+            )
+        })
+}
+
+/// The editor's offset in a line as an offset in its text.
+fn text_offset(node: &Value, offset: usize) -> usize {
+    let (mut inside, mut left) = (0, offset);
+    for (long, shown) in lengths(node) {
+        if left < shown {
+            break;
+        }
+        inside += long;
+        left -= shown;
+    }
+    inside + left
+}
+
+/// The other way around. A place inside a stamp is the one after it.
+fn shown_offset(node: &Value, offset: usize) -> usize {
+    let (mut inside, mut left) = (0, offset);
+    for (long, shown) in lengths(node) {
+        if left == 0 {
+            break;
+        }
+        if left < long {
+            return inside + left.min(shown);
+        }
+        inside += shown;
+        left -= long;
+    }
+    inside + left
+}
+
+fn stamp_json(src: &str, stamp: &Timestamp, marks: &[Value]) -> Value {
+    let (end_date, end_time) = match &stamp.end {
+        Some(TimestampEnd::Time(time)) => (None, Some(*time)),
+        Some(TimestampEnd::Date { date, time, .. }) => (Some(*date), *time),
+        None => (None, None),
+    };
+    let mut value = json!({
+        "type": "stamp",
+        "attrs": {
+            "src": src,
+            "active": stamp.kind == TimestampKind::Active,
+            "date": stamp.date.to_string(),
+            "time": stamp.time.map(|time| time.to_string()),
+            "endDate": end_date.map(|date| date.to_string()),
+            "endTime": end_time.map(|time| time.to_string()),
+            "repeat": stamp.repeater.map(|repeater| repeater.to_string()),
+        },
+    });
+    if !marks.is_empty() {
+        value["marks"] = json!(marks);
+    }
+    value
+}
+
+fn text_json(content: &str, marks: &[Value]) -> Value {
+    let mut value = json!({ "type": "text", "text": content });
+    if !marks.is_empty() {
+        value["marks"] = json!(marks);
+    }
+    value
+}
+
+fn run_json(run: &Run) -> Vec<Value> {
     let mut marks = Vec::new();
     for (level, name) in MARK_NAMES.iter().enumerate() {
         let on = [run.bold, run.italic, run.underline, run.strike][level];
@@ -149,17 +270,30 @@ fn run_json(run: &Run) -> Value {
             marks.push(json!({ "type": "link", "attrs": { "target": target, "bare": bare } }));
         }
     }
-    let mut value = Map::new();
-    value.insert("type".to_owned(), json!("text"));
-    value.insert("text".to_owned(), json!(run.text));
-    if !marks.is_empty() {
-        value.insert("marks".to_owned(), Value::Array(marks));
+    // What looks like a date in code or a link is not one.
+    if run.atom != Atom::None {
+        return vec![text_json(&run.text, &marks)];
     }
-    Value::Object(value)
+    let mut pieces = Vec::new();
+    let mut done = 0;
+    for (start, _) in scan_timestamps(&run.text) {
+        let Ok((stamp, length)) = Timestamp::parse_prefix(&run.text[start..]) else {
+            continue;
+        };
+        if start > done {
+            pieces.push(text_json(&run.text[done..start], &marks));
+        }
+        done = start + length;
+        pieces.push(stamp_json(&run.text[start..done], &stamp, &marks));
+    }
+    if done < run.text.len() {
+        pieces.push(text_json(&run.text[done..], &marks));
+    }
+    pieces
 }
 
 fn runs_json(runs: &[Run]) -> Vec<Value> {
-    runs.iter().map(run_json).collect()
+    runs.iter().flat_map(run_json).collect()
 }
 
 fn plain_json(content: &str) -> Vec<Value> {
@@ -264,7 +398,7 @@ pub(crate) fn node_json(node: &DocNode) -> Value {
 }
 
 fn run_from(value: &Value) -> Run {
-    let mut run = Run::plain(text(value, "text"));
+    let mut run = Run::plain(source_text(value));
     let mut order: Vec<(u64, u8)> = Vec::new();
     for mark in value
         .get("marks")
@@ -304,12 +438,26 @@ fn run_from(value: &Value) -> Run {
 }
 
 fn runs_from(node: &Value) -> Vec<Run> {
-    node.get("content")
+    let mut runs: Vec<Run> = Vec::new();
+    let mut after_stamp = false;
+    for child in node
+        .get("content")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(run_from)
-        .collect()
+    {
+        let run = run_from(child);
+        let stamp = text(child, "type") == "stamp";
+        // A stamp splits the text it stands in only for the editor.
+        match runs.last_mut() {
+            Some(last) if (stamp || after_stamp) && last.same_marks(&run) => {
+                last.text.push_str(&run.text);
+            }
+            _ => runs.push(run),
+        }
+        after_stamp = stamp;
+    }
+    runs
 }
 
 fn plain_from(node: &Value) -> String {
@@ -317,7 +465,7 @@ fn plain_from(node: &Value) -> String {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(|child| text(child, "text"))
+        .map(source_text)
         .collect()
 }
 
@@ -452,6 +600,52 @@ mod tests {
         assert_eq!(edited["prefix"], 1);
         assert_eq!(edited["nodes"][0]["type"], "item");
         assert_eq!(edited["carets"], json!([{ "node": 1, "offset": 0 }, null]));
+    }
+
+    #[test]
+    fn a_date_in_the_text_is_a_node_with_its_text_kept() {
+        let source = "On <2026-12-18 Fri 09:30-11:00 +1w> *or <2026-12-20>--<2026-12-22> so*, not =<2026-12-18>=\n* Party [2026-12-24 Thu]\n";
+        let parsed = call(json!({ "op": "doc_parse", "source": source }));
+        let line = &parsed["nodes"][0]["content"];
+        assert_eq!(
+            line[1],
+            json!({ "type": "stamp", "attrs": {
+                "src": "<2026-12-18 Fri 09:30-11:00 +1w>", "active": true,
+                "date": "2026-12-18", "time": "09:30", "endDate": null, "endTime": "11:00",
+                "repeat": "+1w",
+            } })
+        );
+        assert_eq!(line[4]["attrs"]["src"], "<2026-12-20>--<2026-12-22>");
+        assert_eq!(line[4]["attrs"]["endDate"], "2026-12-22");
+        assert_eq!(line[4]["marks"][0]["type"], "bold");
+        assert_eq!(line[7]["text"], "<2026-12-18>");
+        assert_eq!(parsed["nodes"][1]["content"][1]["attrs"]["active"], false);
+        let edited = call(json!({
+            "op": "doc_edit", "source": source, "keep_prefix": 0, "keep_suffix": 0,
+            "nodes": parsed["nodes"], "carets": [],
+        }));
+        assert_eq!(edited["source"], source);
+        assert_eq!(edited["nodes"], parsed["nodes"]);
+    }
+
+    #[test]
+    fn carets_count_a_date_as_one() {
+        let typed = |content: Value, offset: usize| {
+            call(json!({
+                "op": "doc_edit", "source": "x", "keep_prefix": 0, "keep_suffix": 0,
+                "nodes": [{ "type": "paragraph", "attrs": { "indent": "" }, "content": content }],
+                "carets": [{ "node": 0, "offset": offset }],
+            }))
+        };
+        // Typing the last character of a date makes it one, caret after it.
+        let made = typed(json!([{ "type": "text", "text": "é <2026-12-18> b" }]), 14);
+        assert_eq!(made["carets"][0]["offset"], 3);
+        let content = made["nodes"][0]["content"].clone();
+        for offset in 0..=5 {
+            let same = typed(content.clone(), offset);
+            assert_eq!(same["carets"][0]["offset"], offset);
+            assert_eq!(same["source"], "é <2026-12-18> b");
+        }
     }
 
     #[test]

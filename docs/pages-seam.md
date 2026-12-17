@@ -62,7 +62,8 @@ app renders. `setPagesApi(null)` resets.
   explicit `from`), so an old anchor never shows as overdue.
 - **Dates in the text** (`<2026-12-20 Sun>`, `kind: "timestamp"`) follow org: only
   active ones, under a heading, not in code. They say when something happens, so
-  they are never overdue. A range is listed on each of its days. `stamp` tells
+  they are never overdue, and they are listed whether or not their heading is
+  done. A range is listed on each of its days. `stamp` tells
   several dates of one heading apart.
 
 ## Where things live

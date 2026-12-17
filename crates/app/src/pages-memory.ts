@@ -386,8 +386,9 @@ export function createMemoryPages(seed: MemoryPageSeed[] = []): PagesApi {
       for (const page of all()) {
         for (const heading of headingsOf(page.source)) {
           const state = stateOf(heading.keyword);
-          if (!query.includeClosed && (state === "done" || state === "cancelled")) continue;
+          const closed = state === "done" || state === "cancelled";
           for (const kind of ["scheduled", "deadline"] as const) {
+            if (closed && !query.includeClosed) continue;
             const stamp = kind === "scheduled" ? heading.scheduled : heading.deadline;
             if (!stamp) continue;
             const dates = stampDates(stamp, from, start, to, query.collapse ? 1 : limit);
@@ -395,7 +396,8 @@ export function createMemoryPages(seed: MemoryPageSeed[] = []): PagesApi {
               items.push(agendaItem(page, heading, kind, date));
             }
           }
-          // When something happens, not a task: never overdue.
+          // When something happens, not a task: never overdue, and still there
+          // when its heading is done.
           heading.dates.forEach((stamp, index) => {
             const cap = query.collapse ? 1 : limit;
             const days: IsoDate[] = [];

@@ -149,7 +149,7 @@ test("repeaters expand from today and recently done is newest first", async () =
 test("dates in the text are in the agenda from today on", async () => {
   const pages = createMemoryPages();
   await pages.createPage(
-    "Before <2026-12-20 Sun>\n* Dentist <2026-12-18 Fri 09:30>\n* Trip\n- leave <2026-12-30 Wed>--<2027-01-02 Sat>\n* Choir\nEvery week <2026-12-03 Thu +1w>\n* Past <2026-12-01 Tue>\n",
+    "Before <2026-12-20 Sun>\n* Dentist <2026-12-18 Fri 09:30>\n* Trip\n- leave <2026-12-30 Wed>--<2027-01-02 Sat>\n* Choir\nEvery week <2026-12-03 Thu +1w>\n* Past <2026-12-01 Tue>\n* DONE Over <2026-12-19 Sat>\n",
   );
   const next = await pages.agenda({ today: "2026-12-17", collapse: true });
   assert.deepEqual(
@@ -157,6 +157,7 @@ test("dates in the text are in the agenda from today on", async () => {
     [
       ["2026-12-17", "timestamp", null, 2],
       ["2026-12-18", "timestamp", "09:30", 0],
+      ["2026-12-19", "timestamp", null, 4],
       ["2026-12-30", "timestamp", null, 1],
     ],
   );

@@ -74,7 +74,7 @@ impl Run {
         }
     }
 
-    fn same_marks(&self, other: &Self) -> bool {
+    pub(crate) fn same_marks(&self, other: &Self) -> bool {
         self.bold == other.bold
             && self.italic == other.italic
             && self.underline == other.underline

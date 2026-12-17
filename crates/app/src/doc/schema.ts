@@ -9,7 +9,8 @@ import { Mark, Node } from "@tiptap/core";
 import type { Node as PMNode } from "@tiptap/pm/model";
 
 import { iconMarkup, icon } from "../ui/icons.ts";
-import { dateChips, shortDateLabel, todayIso } from "../dates.ts";
+import { dateChips, fullDateLabel, shortDateLabel, stampLabel, todayIso } from "../dates.ts";
+import type { StampParts } from "../dates.ts";
 
 /** What the node views call back into; set by the editor that owns them. */
 export interface DocActions {
@@ -312,6 +313,54 @@ export const OrgPlanning = Node.create({
   },
 });
 
+/** A date in the text. `src` is how org writes it; the rest is derived. */
+export const OrgStamp = Node.create({
+  name: "stamp",
+  group: "inline",
+  inline: true,
+  atom: true,
+  // The caret goes past it, and a click on it changes the date.
+  selectable: false,
+  addAttributes() {
+    return {
+      src: hidden(""),
+      active: hidden(true),
+      date: hidden(""),
+      time: hidden(null),
+      endDate: hidden(null),
+      endTime: hidden(null),
+      repeat: hidden(null),
+    };
+  },
+  extendNodeSchema(extension) {
+    // Text taken out of a line has the date as it is written.
+    return extension.name === "stamp"
+      ? { leafText: (node: PMNode) => node.attrs.src as string }
+      : {};
+  },
+  parseHTML() {
+    return [
+      {
+        tag: "span[data-stamp]",
+        getAttrs: (element) => ({ src: (element as HTMLElement).dataset.stamp }),
+      },
+    ];
+  },
+  renderHTML({ node }) {
+    const src = node.attrs.src as string;
+    const date = node.attrs.date as string;
+    return [
+      "span",
+      {
+        class: `odoc-stamp${node.attrs.active ? "" : " is-inactive"}`,
+        "data-stamp": src,
+        title: date ? `${fullDateLabel(date)} · Click to change` : null,
+      },
+      date ? stampLabel(node.attrs as unknown as StampParts, todayIso()) : src,
+    ];
+  },
+});
+
 export const OrgBlock = Node.create({
   name: "region",
   group: "block",
@@ -454,6 +503,7 @@ export const docNodes = (actions: DocActions | null) => [
   OrgItem.configure({ actions }),
   OrgKeyword,
   OrgPlanning,
+  OrgStamp,
   OrgBlock,
   OrgRaw,
   OrgBold,

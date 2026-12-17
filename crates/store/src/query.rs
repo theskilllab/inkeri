@@ -287,7 +287,8 @@ impl PageStore {
     /// date. A repeating item shows its occurrences in the range and is never
     /// overdue because its first date is old. A date in the text is when
     /// something happens, not a task: it is never overdue either, so without
-    /// `from` those start at `today`.
+    /// `from` those start at `today`, and as in org it stays when its heading
+    /// is done.
     pub fn agenda(&self, query: &AgendaQuery) -> Result<Vec<AgendaItem>> {
         let day = |raw: &Option<String>| raw.as_deref().map(parse_day).transpose();
         let (from, to, today) = (day(&query.from)?, day(&query.to)?, day(&query.today)?);
@@ -323,14 +324,12 @@ impl PageStore {
              from dates_idx d \
              join headings_idx h on h.note_id = d.note_id and h.pos = d.pos \
              join pages_idx p on p.note_id = d.note_id \
-             where (?1 or h.todo_state is null or h.todo_state = 'open') \
-               and (?2 is null or d.date <= ?2) \
-               and (?3 is null or d.repeat is not null or coalesce(d.end_date, d.date) >= ?3) \
+             where (?1 is null or d.date <= ?1) \
+               and (?2 is null or d.repeat is not null or coalesce(d.end_date, d.date) >= ?2) \
              order by d.note_id, d.pos, d.ord",
         )?;
         let rows = statement.query_map(
             params![
-                query.include_closed,
                 to.map(|day| day.to_string()),
                 start.map(|day| day.to_string())
             ],

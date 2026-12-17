@@ -88,6 +88,60 @@ export function relativeDateLabel(iso: string, today: string): string {
   return shortDateLabel(iso);
 }
 
+/** What to show of a timestamp in the text. */
+export interface StampParts {
+  date: string;
+  time: string | null;
+  endDate: string | null;
+  endTime: string | null;
+  repeat: string | null;
+}
+
+/** `every week` for `+1w`. */
+export function repeatText(repeat: string | null): string | null {
+  const match = /^[.+]?\+(\d+)([hdwmy])$/.exec(repeat ?? "");
+  if (!match) return null;
+  const unit = { h: "hour", d: "day", w: "week", m: "month", y: "year" }[match[2]] ?? "";
+  return Number(match[1]) === 1 ? `every ${unit}` : `every ${match[1]} ${unit}s`;
+}
+
+/** `Fri 18 Dec 09:30–11:00, every week`; with the year when it is another one. */
+export function stampLabel(stamp: StampParts, today: string): string {
+  const day = (iso: string) =>
+    iso.slice(0, 4) === today.slice(0, 4)
+      ? shortDateLabel(iso)
+      : `${shortDateLabel(iso)} ${Number(iso.slice(0, 4))}`;
+  let label = day(stamp.date);
+  if (stamp.time) label += ` ${stamp.time}`;
+  if (stamp.endDate) label += ` – ${day(stamp.endDate)}${stamp.endTime ? ` ${stamp.endTime}` : ""}`;
+  else if (stamp.endTime) label += `–${stamp.endTime}`;
+  const repeat = repeatText(stamp.repeat);
+  return repeat ? `${label}, ${repeat}` : label;
+}
+
+/**
+ * Moves a timestamp, as written, to another day. Its time and repeater stay,
+ * and a range keeps its length.
+ */
+export function moveStamp(src: string, to: string): string {
+  const from = /\d{4}-\d\d-\d\d/.exec(src)?.[0];
+  if (!from) return src;
+  const days = daysBetween(from, to);
+  // The weekday may be missing, or in another language.
+  return src.replace(/(\d{4}-\d\d-\d\d)( +[^\s\d<>[\]+.-]+)?/g, (_all, date: string, weekday?: string) => {
+    const moved = addDays(date, days);
+    return weekday ? `${moved} ${weekdayShort(moved)}` : moved;
+  });
+}
+
+/** Timestamps in a title, as org writes them. */
+const WRITTEN = /[<[]\d{4}-\d\d-\d\d[^<>[\]\n]*[>\]](?:--[<[]\d{4}-\d\d-\d\d[^<>[\]\n]*[>\]])?/g;
+
+/** A heading's title where its dates are shown beside it. */
+export function titleWithoutDates(title: string): string {
+  return title.replace(WRITTEN, "").replace(/\s+/g, " ").trim() || title;
+}
+
 export interface DateChip {
   kind: "scheduled" | "deadline";
   label: string;

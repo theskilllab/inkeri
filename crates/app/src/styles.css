@@ -2378,6 +2378,7 @@ button.ghost:disabled {
   border-bottom: 1px solid var(--line);
 }
 
+.agenda-row.is-done .agenda-title,
 .agenda-page-row.is-done .agenda-title {
   color: var(--muted);
   text-decoration: line-through;

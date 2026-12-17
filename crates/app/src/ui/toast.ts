@@ -31,7 +31,8 @@ export function dismissToast(): void {
   host.dataset.visible = "false";
 }
 
-export function showToast(message: string, options: ToastOptions = {}): void {
+/** Returns what takes this message away, if it is still the one on screen. */
+export function showToast(message: string, options: ToastOptions = {}): () => void {
   clearTimer();
   const host = region();
   host.dataset.visible = "true";
@@ -57,4 +58,7 @@ export function showToast(message: string, options: ToastOptions = {}): void {
   const duration =
     options.duration ?? (options.action ? 5000 : options.kind === "error" ? 5000 : 2200);
   timer = window.setTimeout(() => dismissToast(), duration);
+  return () => {
+    if (toast.isConnected) dismissToast();
+  };
 }

@@ -217,14 +217,20 @@ fn dates_in_the_text_are_in_the_agenda_from_today_on() {
             .collect()
     };
     let day = |day: &str| Some(day.to_owned());
-    // Once each, as the agenda page asks. Not the one in the past.
+    // Once each, as the agenda page asks. Not the one in the past, but as in
+    // org the one whose heading is done.
     assert_eq!(
         list(&AgendaQuery {
             today: day("2026-12-17"),
             collapse: true,
             ..AgendaQuery::default()
         }),
-        vec!["2026-12-17 Choir", "2026-12-18 Dentist", "2026-12-30 Trip"]
+        vec![
+            "2026-12-17 Choir",
+            "2026-12-18 Dentist",
+            "2026-12-19 Over",
+            "2026-12-30 Trip",
+        ]
     );
     // Every day of a range that is under way.
     assert_eq!(
