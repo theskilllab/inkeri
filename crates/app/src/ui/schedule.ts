@@ -11,7 +11,8 @@ export interface ScheduleResult {
 export interface ScheduleOptions {
   anchor: HTMLElement;
   title: string;
-  mode: "heading" | "line";
+  /** `date` only asks for a day, to write it in the text. */
+  mode: "heading" | "line" | "date";
   scheduled: string | null;
   deadline: string | null;
   /** Segment to show first; defaults to whichever date exists. */
@@ -55,7 +56,7 @@ export function openSchedule(options: ScheduleOptions): void {
   host.id = "schedule-layer";
   const popover = create("div", "schedule-popover");
   popover.setAttribute("role", "dialog");
-  popover.setAttribute("aria-label", "Schedule");
+  popover.setAttribute("aria-label", options.mode === "date" ? "Insert a date" : "Schedule");
   host.append(popover);
 
   const heading = create("p", "schedule-title", options.title || "Untitled");
@@ -83,7 +84,7 @@ export function openSchedule(options: ScheduleOptions): void {
     button.setAttribute("aria-pressed", "false");
   }
   segment.append(scheduledButton, deadlineButton);
-  popover.append(segment);
+  if (options.mode !== "date") popover.append(segment);
 
   const dateLabel = create("label", "schedule-date-label", "Date");
   dateLabel.htmlFor = "schedule-date";
@@ -125,7 +126,7 @@ export function openSchedule(options: ScheduleOptions): void {
   const primary = create(
     "button",
     "schedule-primary",
-    options.mode === "line" ? "Schedule" : "Save",
+    { line: "Schedule", heading: "Save", date: "Insert" }[options.mode],
   );
   primary.type = "button";
   footer.append(cancel, primary);
@@ -145,11 +146,11 @@ export function openSchedule(options: ScheduleOptions): void {
   };
 
   function updatePrimary(): void {
-    primary.disabled = options.mode === "line" && dateInput.value === "";
+    primary.disabled = options.mode !== "heading" && dateInput.value === "";
   }
 
   const save = () => {
-    if (options.mode === "line" && dateInput.value === "") return;
+    if (options.mode !== "heading" && dateInput.value === "") return;
     const result: ScheduleResult = {
       kind,
       date: dateInput.value || null,

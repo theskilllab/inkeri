@@ -20,7 +20,7 @@ pub use org::{
     occurrences, promote_line, scan_links, scan_timestamps, snap_to_words,
 };
 pub use page::{
-    LinkKind, MAX_TITLE_CHARS, PageMeta, ProjectedHeading, ProjectedId, ProjectedLink,
-    ProjectedStamp, Projection, UNTITLED, classify_link, link_id_value, page_meta, page_title,
-    project, set_page_title,
+    LinkKind, MAX_TITLE_CHARS, PageMeta, ProjectedDate, ProjectedHeading, ProjectedId,
+    ProjectedLink, ProjectedStamp, Projection, UNTITLED, classify_link, link_id_value, page_meta,
+    page_title, project, set_page_title,
 };

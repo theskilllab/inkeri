@@ -39,7 +39,7 @@ export const OrgParagraph = Node.create({
     return [
       "div",
       {
-        class: node.content.size === 0 ? "odoc-p odoc-blank" : "odoc-p",
+        class: "odoc-p",
         style: indent > 0 ? `--indent:${indent}` : null,
       },
       0,

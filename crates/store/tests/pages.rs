@@ -145,6 +145,105 @@ fn a_store_from_before_the_layout_had_a_version_keeps_its_pages() {
 }
 
 #[test]
+fn a_store_with_the_first_layout_keeps_its_pages_and_gets_a_new_index() {
+    let path = temp_dir("layout-1").join("local.sqlite3");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(include_str!("fixtures/layout-1.sql"))
+        .unwrap();
+
+    for _ in 0..2 {
+        let store = PageStore::open(&path).unwrap();
+        let listed = store.list_pages().unwrap();
+        let titles: Vec<_> = listed
+            .iter()
+            .map(|page| (page.title.as_str(), page.kind, page.created_at))
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                ("Beds", PageKind::Page, 100),
+                ("2026-12-16", PageKind::Journal, 300),
+            ]
+        );
+        assert_eq!(
+            store.open_page(&listed[0].note_id).unwrap().unwrap().source,
+            "#+TITLE: Beds\n* Sowing\nOn <2026-12-20 Sun> we sow.\n"
+        );
+        let kinds: Vec<_> = store
+            .agenda(&AgendaQuery::default())
+            .unwrap()
+            .into_iter()
+            .map(|item| (item.date, item.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                ("2026-12-18".to_owned(), "scheduled".to_owned()),
+                ("2026-12-20".to_owned(), "timestamp".to_owned()),
+            ]
+        );
+    }
+    // The triggers are there once: an edit is seen.
+    let store = PageStore::open(&path).unwrap();
+    let id = "11111111-1111-4111-8111-111111111111";
+    store.save_page(id, "#+TITLE: Beds\n", 500).unwrap();
+    assert_eq!(store.agenda(&AgendaQuery::default()).unwrap().len(), 1);
+}
+
+#[test]
+fn dates_in_the_text_are_in_the_agenda_from_today_on() {
+    let store = PageStore::open_in_memory().unwrap();
+    store
+        .create_page(
+            "Before any heading <2026-12-20 Sun>\n\
+             * Dentist <2026-12-18 Fri 09:30>\n\
+             * Trip\n- leave <2026-12-30 Wed>--<2027-01-02 Sat>\n\
+             * Choir\nEvery week <2026-12-03 Thu +1w>, not [2026-12-19 Sat]\n\
+             * Past <2026-12-01 Tue>\n\
+             * DONE Over <2026-12-19 Sat>\n",
+            1,
+        )
+        .unwrap();
+    let list = |query: &AgendaQuery| -> Vec<String> {
+        store
+            .agenda(query)
+            .unwrap()
+            .into_iter()
+            .map(|item| {
+                assert_eq!((item.kind.as_str(), item.stamp), ("timestamp", Some(0)));
+                format!("{} {}", item.date, item.title.split(' ').next().unwrap())
+            })
+            .collect()
+    };
+    let day = |day: &str| Some(day.to_owned());
+    // Once each, as the agenda page asks. Not the one in the past.
+    assert_eq!(
+        list(&AgendaQuery {
+            today: day("2026-12-17"),
+            collapse: true,
+            ..AgendaQuery::default()
+        }),
+        vec!["2026-12-17 Choir", "2026-12-18 Dentist", "2026-12-30 Trip"]
+    );
+    // Every day of a range that is under way.
+    assert_eq!(
+        list(&AgendaQuery {
+            from: day("2026-12-31"),
+            to: day("2027-01-07"),
+            ..AgendaQuery::default()
+        }),
+        vec![
+            "2026-12-31 Trip",
+            "2026-12-31 Choir",
+            "2027-01-01 Trip",
+            "2027-01-02 Trip",
+            "2027-01-07 Choir",
+        ]
+    );
+}
+
+#[test]
 fn a_store_from_a_newer_version_is_left_alone() {
     let path = temp_dir("newer").join("local.sqlite3");
     let conn = rusqlite::Connection::open(&path).unwrap();
@@ -201,6 +300,7 @@ fn random_source(rng: &mut Lcg) -> String {
             "SCHEDULED: <2026-11-10 Tue 09:30>\n",
             "DEADLINE: <2026-12-01 Tue>\n",
             "some body words\n",
+            "at <2026-11-14 Sat 10:00 +1w> and <2026-11-20 Fri>--<2026-11-22 Sun>\n",
             ":PROPERTIES:\n:ID: bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb\n:END:\n",
         ]));
     }

@@ -32,6 +32,7 @@ use std::ops::Range;
 
 use super::model::{Document, Heading};
 use super::parser::block_keyword;
+use super::timestamp::{Timestamp, TimestampKind, scan_timestamps};
 
 /// Emphasis that can nest. Declaration order is the canonical nesting order
 /// used when a paragraph is rebuilt after a toggle (outermost first).
@@ -508,6 +509,63 @@ fn toggled(
         }
     }
     Ok(Some(build(&units, 0)))
+}
+
+/// Blocks whose content is not read as org text.
+const VERBATIM_BLOCKS: [&str; 4] = ["src", "example", "export", "comment"];
+
+impl Heading {
+    /// The active timestamps written in the title and the text, in order:
+    /// `<2026-12-20 Sun>`, with a time, a repeater or a range. Not the
+    /// planning line, and not what only looks like a date in code.
+    pub fn plain_timestamps(&self) -> Vec<Timestamp> {
+        let mut text = without_literals(&parse_inlines(&self.title));
+        for block in self.body().blocks() {
+            text.push('\n');
+            match block.kind() {
+                BlockKind::Paragraph(inlines) => text.push_str(&without_literals(inlines)),
+                BlockKind::List(lines) => {
+                    for line in lines.iter().filter(|line| line.is_editable()) {
+                        text.push_str(line.prefix());
+                        text.push_str(&without_literals(line.inlines()));
+                        text.push('\n');
+                    }
+                }
+                BlockKind::Opaque(OpaqueKind::Block(name)) => {
+                    if !VERBATIM_BLOCKS
+                        .iter()
+                        .any(|verbatim| name.eq_ignore_ascii_case(verbatim))
+                    {
+                        text.push_str(block.source());
+                    }
+                }
+                BlockKind::Opaque(OpaqueKind::Table | OpaqueKind::Drawer) => {
+                    text.push_str(block.source());
+                }
+                BlockKind::Blank | BlockKind::Opaque(_) => {}
+            }
+        }
+        scan_timestamps(&text)
+            .into_iter()
+            .map(|(_, timestamp)| timestamp)
+            .filter(|timestamp| timestamp.kind == TimestampKind::Active)
+            .collect()
+    }
+}
+
+/// The text as written, with a placeholder for code and links.
+fn without_literals(inlines: &[Inline]) -> String {
+    inlines
+        .iter()
+        .map(|inline| match inline {
+            Inline::Text(text) => text.clone(),
+            Inline::Mark { kind, children } => {
+                let marker = kind.marker();
+                format!("{marker}{}{marker}", without_literals(children))
+            }
+            Inline::Literal { .. } | Inline::Link { .. } => '\u{fffc}'.to_string(),
+        })
+        .collect()
 }
 
 impl Heading {

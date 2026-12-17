@@ -1,5 +1,5 @@
-// The "/" menu: typed at the start of an empty line, it turns the line into
-// a heading, list item or block.
+// The "/" menu: typed at the start of a line or after a space, it turns the
+// line into a heading, list item or block, or inserts something at the caret.
 
 import type { Editor } from "@tiptap/core";
 
@@ -11,9 +11,13 @@ export interface SlashItem {
   label: string;
   /** Other words that find it. */
   words?: string;
-  /** Called with the line empty and the caret in it. */
+  /** Called with what was typed for the menu gone, and the caret there. */
   run(): void;
 }
+
+/** Lines the menu works in: not the title, settings lines or code. */
+const LINES = ["paragraph", "heading", "item"];
+const CODE = ["code", "verbatim"];
 
 /** Follows `editor`; returns what removes the menu again. */
 export function attachSlashMenu(editor: Editor, items: SlashItem[]): () => void {
@@ -24,15 +28,18 @@ export function attachSlashMenu(editor: Editor, items: SlashItem[]): () => void 
   document.body.append(menu);
   let shown: SlashItem[] = [];
   let selected = 0;
-  /** Escape keeps the menu away until the line no longer starts with "/". */
+  /** Escape keeps the menu away until the caret leaves what was typed. */
   let dismissed = false;
 
+  /** What was typed after the "/" before the caret. */
   const query = (): string | null => {
     const { $from, empty } = editor.state.selection;
-    if (!empty || $from.depth !== 1 || $from.parent.type.name !== "paragraph") return null;
-    const text = $from.parent.textContent;
-    const match = /^\/([\p{L}\p{N} ]*)$/u.exec(text);
-    return match && $from.parentOffset === text.length ? match[1].trim().toLowerCase() : null;
+    if (!empty || $from.depth !== 1 || !LINES.includes($from.parent.type.name)) return null;
+    if ($from.marks().some((mark) => CODE.includes(mark.type.name))) return null;
+    // Anything that is not text counts as one character, as it does in positions.
+    const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
+    const match = /(?:^|\s)\/((?:[\p{L}\p{N}]+(?: [\p{L}\p{N}]+)*)?)$/u.exec(before);
+    return match ? match[1] : null;
   };
   const hide = () => {
     menu.hidden = true;
@@ -47,13 +54,15 @@ export function attachSlashMenu(editor: Editor, items: SlashItem[]): () => void 
   const choose = (item: SlashItem | undefined) => {
     if (!item) return;
     hide();
-    const { $from } = editor.state.selection;
-    editor.view.dispatch(editor.state.tr.delete($from.start(), $from.end()));
+    const typed = query();
+    if (typed === null) return;
+    const { from } = editor.state.selection;
+    editor.view.dispatch(editor.state.tr.delete(from - typed.length - 1, from));
     item.run();
     editor.view.focus();
   };
   const update = () => {
-    const wanted = editor.isFocused ? query() : null;
+    const wanted = editor.isFocused ? (query()?.toLowerCase() ?? null) : null;
     if (wanted === null) {
       dismissed = false;
       hide();

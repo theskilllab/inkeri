@@ -1,4 +1,5 @@
-// Display-only decorations: body lines indented under their heading, progress
+// Display-only decorations: empty lines, body lines indented under their
+// heading, progress
 // cookies (`[1/4]`) in headings set small, and the alignment spaces Emacs puts
 // between a heading and its tags hidden.
 //
@@ -11,11 +12,25 @@ import { Plugin } from "@tiptap/pm/state";
 import type { Node as PMNode } from "@tiptap/pm/model";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
+/** Classes of lines without text; `odoc-empty` asks for a hint. */
+const EMPTY: Record<string, string> = {
+  paragraph: "odoc-blank",
+  heading: "odoc-empty",
+  item: "odoc-empty",
+};
+
 function build(doc: PMNode): DecorationSet {
   const decorations: Decoration[] = [];
   // Level of the heading the current line sits under (0 before the first).
   let depth = 0;
   doc.forEach((node, offset) => {
+    // Not part of how the node itself is drawn: an element is kept while text
+    // is typed into it, so a class set there would outlive the empty line.
+    if (node.content.size === 0 && EMPTY[node.type.name]) {
+      decorations.push(
+        Decoration.node(offset, offset + node.nodeSize, { class: EMPTY[node.type.name] }),
+      );
+    }
     if (node.type.name !== "heading") {
       // Body lines are indented to line up with their heading. This is
       // display only, like org-indent-mode: the file gets no extra spaces.
@@ -71,13 +86,19 @@ export function isMetadata(node: PMNode): boolean {
   return node.type.name === "raw" && node.attrs.role === "drawer";
 }
 
-/** Marks the metadata line the caret is in, which is otherwise hidden. */
+/**
+ * Marks the line the caret is in when that changes how it looks: a metadata
+ * line, which is otherwise hidden, and an empty line, which shows a hint.
+ */
 export function herePlugin(): Plugin {
   return new Plugin({
     props: {
       decorations(state) {
         const { $head } = state.selection;
-        if ($head.depth < 1 || !isMetadata($head.node(1))) return null;
+        if ($head.depth < 1) return null;
+        const line = $head.node(1);
+        const empty = line.type.name === "paragraph" && line.content.size === 0;
+        if (!empty && !isMetadata(line)) return null;
         return DecorationSet.create(state.doc, [
           Decoration.node($head.before(1), $head.after(1), { class: "odoc-here" }),
         ]);

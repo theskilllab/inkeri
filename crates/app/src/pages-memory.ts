@@ -71,6 +71,11 @@ interface Stamp {
   repeat: string | null;
 }
 
+interface WrittenDate extends Stamp {
+  /** The last day of a range. */
+  end: IsoDate | null;
+}
+
 interface Heading {
   pos: number;
   level: number;
@@ -80,6 +85,8 @@ interface Heading {
   scheduled: Stamp | null;
   deadline: Stamp | null;
   closed: Stamp | null;
+  /** Dates in the title and the text. */
+  dates: WrittenDate[];
   line: string;
 }
 
@@ -87,10 +94,25 @@ const OPEN_KEYWORDS = new Set(["TODO", "NEXT", "WAIT", "WAITING"]);
 const DONE_KEYWORDS = new Set(["DONE"]);
 const CANCELLED_KEYWORDS = new Set(["CANCELLED"]);
 
+const ACTIVE =
+  /<(\d{4}-\d{2}-\d{2})(?:\s+\p{L}+)?(?:\s+(\d{2}:\d{2})(?:-\d{2}:\d{2})?)?(?:\s+([.+]?\+\d+[hdwmy]))?>(?:--<(\d{4}-\d{2}-\d{2})[^>\n]*>)?/gu;
+
+function datesIn(text: string): WrittenDate[] {
+  return [...text.matchAll(ACTIVE)].map((match) => ({
+    date: match[1],
+    time: match[2] ?? null,
+    repeat: match[3] ?? null,
+    end: match[4] ?? null,
+  }));
+}
+
 function headingsOf(source: string): Heading[] {
   const lines = source.split("\n");
   const found: Heading[] = [];
   lines.forEach((line, index) => {
+    if (found.length > 0 && !/^\*+\s/.test(line) && !/^\s*(?:SCHEDULED|DEADLINE|CLOSED):/.test(line)) {
+      found[found.length - 1].dates.push(...datesIn(line));
+    }
     const match = /^(\*+)\s+(?:(TODO|NEXT|WAIT|WAITING|DONE|CANCELLED)\s+)?(.*?)(?:\s+:([\w@:]+):)?\s*$/.exec(line);
     if (!match) return;
     const planning = lines[index + 1] ?? "";
@@ -110,6 +132,7 @@ function headingsOf(source: string): Heading[] {
       scheduled: stamp("SCHEDULED"),
       deadline: stamp("DEADLINE"),
       closed: stamp("CLOSED"),
+      dates: datesIn(match[3]),
       line,
     });
   });
@@ -295,6 +318,7 @@ export function createMemoryPages(seed: MemoryPageSeed[] = []): PagesApi {
       tags: heading.tags,
       state: stateOf(heading.keyword),
       kind,
+      stamp: null,
       date,
       time: stamp?.time ?? null,
       repeat: stamp?.repeat ?? null,
@@ -371,6 +395,24 @@ export function createMemoryPages(seed: MemoryPageSeed[] = []): PagesApi {
               items.push(agendaItem(page, heading, kind, date));
             }
           }
+          // When something happens, not a task: never overdue.
+          heading.dates.forEach((stamp, index) => {
+            const cap = query.collapse ? 1 : limit;
+            const days: IsoDate[] = [];
+            if (stamp.end) {
+              let day = start && start > stamp.date ? start : stamp.date;
+              while (day <= stamp.end && (!to || day <= to) && days.length < cap) {
+                days.push(day);
+                day = addDays(day, 1);
+              }
+            } else {
+              days.push(...stampDates(stamp, start, start, to, cap));
+            }
+            for (const date of days) {
+              const { time, repeat } = stamp;
+              items.push({ ...agendaItem(page, heading, "timestamp", date), stamp: index, time, repeat });
+            }
+          });
         }
       }
       items.sort(

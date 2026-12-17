@@ -86,7 +86,7 @@ export interface HeadingEdit {
 
 export interface AgendaEntry {
   headingIndex: number;
-  kind: "SCHEDULED" | "DEADLINE" | "CLOSED";
+  kind: "SCHEDULED" | "DEADLINE" | "CLOSED" | "TIMESTAMP";
   date: string;
   time: string | null;
   title: string;

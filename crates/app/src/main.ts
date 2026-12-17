@@ -6,6 +6,7 @@ import { OrgClient } from "./org";
 import { pagesApi } from "./pages";
 import { joinDraft } from "./journal-draft";
 import { exportEverything, exportPage, todayIso } from "./export";
+import { weekdayShort } from "./dates";
 import { setPageFolder } from "./folder";
 import { LIVE_DEFAULT_PORT, LiveNote, startPort, tauriLink, webSocketLink } from "./live";
 import type { LiveLink, LiveResponse } from "./live";
@@ -1486,6 +1487,24 @@ async function askForLink(): Promise<void> {
   if (answer && editor === pageEditor) editor.insertLink(answer.target, answer.label);
 }
 
+/** Writes a date at the caret, as org's own command for it does. */
+function askForDate(editor: DocEditor): void {
+  openSchedule({
+    anchor: editor.currentLine(),
+    title: "Insert a date",
+    mode: "date",
+    scheduled: todayIso(),
+    deadline: null,
+    onSave: ({ date }) => {
+      if (!date || editor !== pageEditor) return;
+      editor.insertText(`<${date} ${weekdayShort(date)}> `);
+      // In org an agenda entry is always a heading.
+      if (!editor.underHeading()) showToast("Dates show in the agenda when they are under a heading.");
+    },
+    onCancel: () => editor.focus(),
+  });
+}
+
 function slashItems(editor: DocEditor): SlashItem[] {
   const heading = (level: number): SlashItem => ({
     mark: "*".repeat(level),
@@ -1524,6 +1543,12 @@ function slashItems(editor: DocEditor): SlashItem[] {
       run: () => editor.setLine({ type: "block", name: "src" }),
     },
     { mark: "[[", label: "Link", words: "page web url", run: () => void askForLink() },
+    {
+      mark: "<>",
+      label: "Date",
+      words: "today timestamp calendar day",
+      run: () => askForDate(editor),
+    },
   ];
 }
 
