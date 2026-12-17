@@ -314,6 +314,7 @@ try {
   await page.keyboard.press("Enter");
   await page.keyboard.type("x = 1");
   await page.click("#add-line");
+  const chips = page.locator(".odoc-stamp");
   await page.keyboard.type("On /date");
   await page.keyboard.press("Enter");
   const inADay = await page.evaluate(() => {
@@ -341,6 +342,32 @@ try {
   const event = page.locator("#agenda .agenda-row", { hasText: "typed and/or!" }).filter({ hasText: "Tomorrow" });
   await event.waitFor();
   check("a date in the text is in the agenda under its heading", (await event.count()) === 1);
+  const label = await chips.innerText();
+  check("and reads like a date", /^\w{3} \d+ \w{3}$/.test(label), label);
+  await chips.click();
+  await page.locator(".schedule-quick-button", { hasText: "Next week" }).click();
+  await page.locator(".schedule-primary", { hasText: "Save" }).click();
+  await page.waitForFunction((before) => document.querySelector(".odoc-stamp").innerText !== before, label);
+  await saved();
+  check("a click on it changes it", (await page.locator("#agenda .agenda-row", { hasText: "typed and/or!" }).filter({ hasText: "Tomorrow" }).count()) === 0);
+
+  // A date above every heading
+  await importPage("c.org", "#+TITLE: Loose\n\nJust text\n");
+  await page.click("#add-line");
+  await page.keyboard.type("Dentist /date");
+  await page.keyboard.press("Enter");
+  await page.locator(".schedule-primary", { hasText: "Insert" }).click();
+  await page.keyboard.type("bring papers");
+  await page.locator(".toast-action", { hasText: "Make this line a heading" }).click();
+  await page.locator("#agenda .agenda-row", { hasText: "Dentist bring papers" }).filter({ hasText: "Today" }).waitFor();
+  check("its line can become a heading to be in the agenda", (await page.locator(".odoc-h .odoc-stamp").count()) === 1);
+  await page.keyboard.press("Home");
+  for (let count = 0; count < 9; count += 1) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Backspace");
+  check("Backspace deletes a date whole", (await chips.count()) === 0 && (await page.locator(".odoc-h-text").innerText()).startsWith("Dentist"), await page.locator(".odoc-h-text").innerText());
+  await saved();
+  await page.locator("#pages-list .page-row", { hasText: "Beds" }).click();
+  await opened("Beds");
 
   // Typing a settings line must not make it vanish
   await page.click("#add-line");

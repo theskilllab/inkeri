@@ -13,6 +13,7 @@ import { EditorState, TextSelection } from "@tiptap/pm/state";
 
 import {
   cycleKeyword,
+  deleteStamp,
   insertBlock,
   shift,
   splitLine,
@@ -25,6 +26,7 @@ import {
   foldPlugin,
   toggleFoldAt,
 } from "../src/doc/fold.ts";
+import { moveStamp, stampLabel, titleWithoutDates } from "../src/dates.ts";
 import { docNodes } from "../src/doc/schema.ts";
 import {
   parseNodes,
@@ -363,4 +365,38 @@ test("typing stays fast in a long file", () => {
   const each = (performance.now() - started) / 20;
   console.log(`${lines} lines: ${each.toFixed(1)} ms per keystroke`);
   assert.ok(each < 50, `${each} ms per keystroke`);
+});
+
+test("a typed date becomes one, and typing goes on after it", () => {
+  let state = open("\n");
+  state = type(caret(state, 0, 0), "Call <2026-12-18 Fri> now");
+  assert.equal(sourceOf(state), "Call <2026-12-18 Fri> now\n");
+  const line = state.doc.child(0);
+  assert.deepEqual(line.content.content.map((node) => node.type.name), ["text", "stamp", "text"]);
+  assert.equal(line.textContent, "Call <2026-12-18 Fri> now");
+  assert.deepEqual(where(state), [0, 10]);
+  // Right beside the date, on either side, and through a change of the line.
+  state = type(caret(state, 0, 6), "!");
+  state = type(caret(state, 0, 5), "on ");
+  state = type(caret(state, 0, 0), "* ");
+  assert.equal(sourceOf(state), "* Call on <2026-12-18 Fri>! now\n");
+  state = run(caret(state, 0, 9), deleteStamp(-1));
+  assert.equal(sourceOf(state), "* Call on ! now\n");
+  assert.deepEqual(where(state), [0, 8]);
+  assert.equal(sourceOf(apply(state, state.tr)), "* Call on ! now\n");
+});
+
+test("dates read well, and move with what belongs to them", () => {
+  const label = (text) => {
+    const { attrs } = open(text).doc.child(0).child(0);
+    return stampLabel(attrs, "2026-12-17");
+  };
+  assert.equal(label("<2026-12-18 Fri>"), "Fri 18 Dec");
+  assert.equal(label("[2027-01-04]"), "Mon 4 Jan 2027");
+  assert.equal(label("<2026-12-18 Fri 09:30-11:00 +1w>"), "Fri 18 Dec 09:30–11:00, every week");
+  assert.equal(label("<2026-12-30 Wed 09:00>--<2027-01-02 Sat 18:00>"), "Wed 30 Dec 09:00 – Sat 2 Jan 2027 18:00");
+  assert.equal(moveStamp("<2026-12-18 Fri 09:30 +2w -3d>", "2026-12-20"), "<2026-12-20 Sun 09:30 +2w -3d>");
+  assert.equal(moveStamp("<2026-12-18 09:30>", "2026-12-20"), "<2026-12-20 09:30>");
+  assert.equal(moveStamp("<2026-12-30 Wed>--<2027-01-02 Sat>", "2026-12-31"), "<2026-12-31 Thu>--<2027-01-03 Sun>");
+  assert.equal(titleWithoutDates("Dentist <2026-12-18 Fri 09:30> in town [1/2]"), "Dentist in town [1/2]");
 });

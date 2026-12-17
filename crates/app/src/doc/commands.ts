@@ -252,6 +252,18 @@ export function insertBlock(lang: string): Command {
   };
 }
 
+/** Deletes the date right before (-1) or after (1) the caret in one go. */
+export function deleteStamp(side: -1 | 1): Command {
+  return (state, dispatch) => {
+    const { $from, empty } = state.selection;
+    const stamp = side < 0 ? $from.nodeBefore : $from.nodeAfter;
+    if (!empty || stamp?.type.name !== "stamp") return false;
+    const from = side < 0 ? $from.pos - 1 : $from.pos;
+    dispatch?.(state.tr.delete(from, from + 1).scrollIntoView());
+    return true;
+  };
+}
+
 /** What the "/" menu can turn a line into. */
 export type LineKind =
   | { type: "heading"; level: number }

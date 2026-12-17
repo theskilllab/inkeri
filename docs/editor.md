@@ -118,9 +118,14 @@ and hiding `#+` lines and drawers when "Show properties and keywords" is off.
   commands, among them **Import a file**.
 - **/** at the start of a line or after a space (`src/ui/slash.ts`) turns the line
   into a heading, task or list item with the text it has, or inserts a quote, code
-  block, link or date. A date goes into the agenda under the heading the line
-  belongs to; `SCHEDULED:` and `DEADLINE:` belong to headings only, as in org. The format bar has the same, plus bold, italic,
-  links and the state of a task.
+  block, link or date. The format bar has the same, plus bold, italic, links and
+  the state of a task.
+- **Dates in the text** (`<2026-12-18 Fri>`) are a node of their own, `stamp`,
+  which the bridge makes out of the line's text and puts back as it was written.
+  A click on one picks another day. The agenda lists it under the heading the
+  line belongs to, also when that is done. As in org, a date above the first
+  heading is in no agenda; the app then offers to make its line a heading.
+  `SCHEDULED:` and `DEADLINE:` belong to headings only.
 - **Selected text** has a small toolbar beside it (`src/ui/selection-bar.ts`)
   with the styles and links of the toolbar at the top. After a touch it is below
   the text, because the system's own menu is above.

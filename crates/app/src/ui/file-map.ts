@@ -1,5 +1,6 @@
 import { DEFAULT_KEYWORDS } from "../types";
 import type { AgendaEntry, AgendaResponse, Heading, OrgDocument } from "../types";
+import { titleWithoutDates } from "../dates";
 import { create } from "./dom";
 
 const OUTLINE_DEPTH = 3;
@@ -23,7 +24,7 @@ function isDated(heading: Heading): boolean {
 }
 
 function headingLabel(heading: Heading): string {
-  return heading.title.trim() || "Untitled heading";
+  return titleWithoutDates(heading.title) || "Untitled heading";
 }
 
 function summary(headings: Heading[]): HTMLElement {
@@ -114,7 +115,7 @@ function agendaSection(
         "map-date",
         entry.time ? `${entry.date} ${entry.time}` : entry.date,
       ),
-      create("span", "map-agenda-title", entry.title || "Untitled heading"),
+      create("span", "map-agenda-title", titleWithoutDates(entry.title) || "Untitled heading"),
     );
     row.setAttribute("aria-label", `${entry.kind} ${entry.date}: ${entry.title}`);
     row.addEventListener("click", () => onJump(entry.headingIndex));

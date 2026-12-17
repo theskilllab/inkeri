@@ -311,6 +311,31 @@
   opacity: 0.75;
 }
 
+/* Dates in the text */
+
+.odoc .odoc-stamp {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--odoc-code-bg);
+  color: var(--ink-2, #44505b);
+  font-family: var(--sans, system-ui, sans-serif);
+  font-size: 0.9em;
+  font-weight: 500;
+  letter-spacing: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.odoc .odoc-stamp:hover {
+  background: var(--accent-soft, #dff0ee);
+  color: var(--odoc-accent);
+}
+
+.odoc .odoc-stamp.is-inactive {
+  background: none;
+  color: var(--odoc-muted);
+}
+
 /* Lists */
 
 .odoc .odoc-li {

@@ -10,7 +10,9 @@ import {
   daysBetween,
   fullDateLabel,
   relativeDateLabel,
+  repeatText,
   shortDateLabel,
+  titleWithoutDates,
 } from "../dates";
 import { create } from "./dom";
 import { icon } from "./icons";
@@ -105,7 +107,7 @@ function byDate(left: AgendaRowModel, right: AgendaRowModel): number {
   );
 }
 
-function isOpen(item: AgendaItem): boolean {
+function isOpen(item: { state: string | null }): boolean {
   return item.state === "open" || item.state === null;
 }
 
@@ -163,18 +165,8 @@ function mergeRows(items: AgendaItem[], done = false): AgendaRowModel[] {
 }
 
 function repeatLabel(repeat: string | null): string | null {
-  if (!repeat) return null;
-  const match = /^[.+]?\+\d+([hdwmy])$/.exec(repeat);
-  if (!match) return null;
-  const unit = {
-    h: "hour",
-    d: "day",
-    w: "week",
-    m: "month",
-    y: "year",
-  }[match[1] as "h" | "d" | "w" | "m" | "y"];
-  const value = Number(repeat.replace(/^[.+]?\+/, "").replace(/[hdwmy]$/, ""));
-  return `Repeats every ${value === 1 ? unit : `${value} ${unit}s`}`;
+  const text = repeatText(repeat);
+  return text && `Repeats ${text}`;
 }
 
 function dueClass(row: AgendaRowModel, today: string): string {
@@ -358,7 +350,7 @@ export function createAgenda(options: {
   function titleButton(row: AgendaRowModel): HTMLButtonElement {
     const button = create("button", "agenda-title");
     button.type = "button";
-    button.textContent = row.title || "Untitled heading";
+    button.textContent = titleWithoutDates(row.title) || "Untitled heading";
     button.addEventListener("click", () => options.actions.openItem(anchorItem(row)));
     return button;
   }
@@ -367,9 +359,10 @@ export function createAgenda(options: {
     const item = create("div", "agenda-row");
     const title = titleButton(row);
     // A progress cookie only means something beside its list.
-    title.textContent = row.title.replace(/\s*\[(\d*\/\d*|\d*%)\]/g, "") || "Untitled heading";
+    title.textContent = titleWithoutDates(row.title).replace(/\s*\[(\d*\/\d*|\d*%)\]/g, "") || "Untitled heading";
     title.title = `${row.title || "Untitled heading"} · ${pageLabel(row, pages)}`;
-    item.append(checkbox(row, false), title);
+    item.append(checkbox(row, !isOpen(row)), title);
+    if (!isOpen(row)) item.classList.add("is-done");
     if (row.date) {
       const offset = daysBetween(today, row.date);
       const state = offset < 0 ? "is-late" : offset === 0 ? "is-today" : "";
@@ -410,7 +403,7 @@ export function createAgenda(options: {
       more.addEventListener("click", () => options.actions.openFullView());
       options.sidebar.append(more);
     }
-    const urgent = dated.filter((row) => daysBetween(today, row.date) <= 0).length;
+    const urgent = dated.filter((row) => isOpen(row) && daysBetween(today, row.date) <= 0).length;
     options.badge.textContent = urgent > 0 ? String(urgent) : "";
     options.badge.title = `${urgent} overdue or due today`;
   }
@@ -646,7 +639,8 @@ export function createAgenda(options: {
       ]);
       if (current !== generation) return;
       pages = list;
-      rows = mergeRows([...week, ...later].filter(isOpen));
+      // A date in the text is when something happens, done or not.
+      rows = mergeRows([...week, ...later].filter((item) => isOpen(item) || item.kind === "timestamp"));
       const openRows = mergeRows(todos.filter(isOpen));
       const seen = new Set(rows.map((row) => row.key));
       unscheduled = [];

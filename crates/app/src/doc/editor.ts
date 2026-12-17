@@ -16,6 +16,7 @@ import {
   addLine,
   cycleKeyword,
   cycleKeywordAt,
+  deleteStamp,
   insertBlock,
   planningOf,
   setLine,
@@ -29,6 +30,7 @@ import type { LineKind } from "./commands";
 import { cycleFolds, foldAll, foldPlugin, toggleFold, toggleFoldAt } from "./fold";
 import { docNodes } from "./schema";
 import type { DocActions } from "./schema";
+import { moveStamp } from "../dates";
 import { FLUSH, renderNodes, setSource, sourceOf, syncPlugin } from "./sync";
 import type { Bridge, Keywords } from "./sync";
 import { herePlugin, isMetadata, trailPlugin } from "./trail";
@@ -49,6 +51,14 @@ export interface ScheduleRequest {
   anchor: HTMLElement;
 }
 
+export interface StampRequest {
+  /** The day it is on, `YYYY-MM-DD`. */
+  date: string;
+  anchor: HTMLElement;
+  /** Moves it to another day. */
+  move(date: string): void;
+}
+
 export interface DocEditorOptions {
   /** Keywords used when the file has no `#+TODO:` line. */
   keywords?: Keywords;
@@ -62,6 +72,8 @@ export interface DocEditorOptions {
   onHeading?: (index: number | null) => void;
   /** The user asked to schedule a heading; show a date picker. */
   onSchedule?: (request: ScheduleRequest) => void;
+  /** A date in the text was clicked; show a date picker. */
+  onStamp?: (request: StampRequest) => void;
   /** A link was followed: Ctrl/⌘-click, or a tap. */
   onOpenLink?: (target: string) => void;
   /** "Copy" on a source block. */
@@ -89,11 +101,14 @@ export interface DocEditor {
   foldAll(fold: boolean): void;
   /** Turns the line at the caret into something else, with its text. */
   setLine(kind: LineKind): void;
-  insertText(text: string): void;
   /** The element of the line the caret is in. */
   currentLine(): HTMLElement;
-  /** Whether the caret is in or under a heading. */
-  underHeading(): boolean;
+  /**
+   * Writes a timestamp at the caret. Above the first heading, where a date
+   * belongs to nothing the agenda could list, it returns what turns the line
+   * the date is in into a heading.
+   */
+  insertStamp(stamp: string): (() => void) | null;
   /** Puts the caret on an empty last line. */
   addLine(): void;
   /** Sets or clears one date on the planning line of a heading. */
@@ -257,7 +272,9 @@ export function createDocEditor(
           return true;
         },
         Enter: run(splitLine),
-        Backspace: run(unwrapAtStart),
+        Backspace: run((state, dispatch) =>
+          deleteStamp(-1)(state, dispatch) || unwrapAtStart(state, dispatch)),
+        Delete: run(deleteStamp(1)),
         "Mod-Enter": () => run(cycleKeyword(fileKeywords(), closed))(),
         "Mod-Shift-s": () => scheduleAtCaret(),
         "Alt-ArrowRight": run(shift(1)),
@@ -306,13 +323,30 @@ export function createDocEditor(
           touched = event.pointerType === "touch";
           return false;
         },
-        click: (_view, event) => {
+        click: (view, event) => {
           if (!(event.target instanceof Element)) return false;
           const copy = event.target.closest(".odoc-copy");
           if (copy) {
             options.onCopyBlock?.(
               copy.closest(".odoc-src")?.querySelector("code")?.textContent ?? "",
             );
+            return true;
+          }
+          const chip = event.target.closest<HTMLElement>(".odoc-stamp");
+          if (chip && options.onStamp) {
+            const at = view.posAtDOM(chip, 0);
+            const stamp = view.state.doc.nodeAt(at);
+            if (stamp?.type.name !== "stamp") return false;
+            options.onStamp({
+              date: stamp.attrs.date as string,
+              anchor: chip,
+              move: (date) => {
+                // The text may have changed while the picker was open.
+                if (view.isDestroyed || !view.state.doc.nodeAt(at)?.eq(stamp)) return;
+                const src = moveStamp(stamp.attrs.src as string, date);
+                view.dispatch(view.state.tr.setNodeMarkup(at, undefined, { ...stamp.attrs, src }));
+              },
+            });
             return true;
           }
           // A plain click puts the caret in the link's text. A finger has no
@@ -511,10 +545,25 @@ export function createDocEditor(
       const line = $head.depth >= 1 ? live.view.nodeDOM($head.before(1)) : null;
       return line instanceof HTMLElement ? line : live.view.dom;
     },
-    underHeading: () => headingAtCaret(live.state) !== null,
-    insertText: (text) => {
-      live.view.dispatch(live.state.tr.insertText(text).scrollIntoView());
+    insertStamp: (stamp) => {
+      live.view.dispatch(live.state.tr.insertText(`${stamp} `).scrollIntoView());
       live.view.focus();
+      if (headingAtCaret(live.state) !== null) return null;
+      const line = live.state.selection.$head.index(0);
+      return () => {
+        // The line, or where it has moved to since.
+        let found: number | null = null;
+        live.state.doc.forEach((node, offset, index) => {
+          if (!node.textContent.includes(stamp)) return;
+          if (found === null || index === line) found = offset;
+        });
+        if (found === null) return;
+        const { heading } = live.state.schema.nodes;
+        const tr = live.state.tr.setNodeMarkup(found, heading, { level: 1 });
+        const end = found + 1 + tr.doc.nodeAt(found)!.content.size;
+        live.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, end)));
+        live.view.focus();
+      };
     },
     addLine: () => {
       addLine(live.state, live.view.dispatch);

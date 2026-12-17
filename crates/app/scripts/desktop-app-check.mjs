@@ -247,6 +247,33 @@ try {
     [...document.querySelectorAll(".odoc-li")].some((line) => line.querySelector(".odoc-box:not([hidden])") && line.innerText.trim() === "Mulch"));
   check("+ Add a line and the / menu work after text", true);
   await a.saved();
+
+  // A date, typed around in the engine the app has on a Mac
+  const [LEFT, RIGHT, BACKSPACE, END, ENTER] = ["\uE012", "\uE014", "\uE003", "\uE010", "\uE007"];
+  await a.call("POST", `${await a.find("#add-line")}/click`, {});
+  await a.keys("Call /date");
+  await a.until("the menu is open", () => document.querySelector(".slash-menu:not([hidden])") !== null);
+  await a.keys(ENTER);
+  await a.until("the picker is open", () => document.querySelector(".schedule-primary") !== null);
+  await a.click(".schedule-primary");
+  await a.until("the line can become a heading", () => document.querySelector(".toast-action") !== null);
+  await a.click(".toast-action");
+  await a.until("the date is in the agenda", () =>
+    [...document.querySelectorAll("#agenda .agenda-row")].some((row) => /^Call\s+Today$/.test(row.innerText.trim())));
+  check("a date written in the text is in the agenda", true);
+  await a.keys(`${END}now${LEFT.repeat(4)}!${LEFT.repeat(2)}at ${RIGHT}?`);
+  await a.picture("desktop-date");
+  await a.saved();
+  const around = () => a.run(() => document.querySelector("#canonical").value.trim().split("\n").pop());
+  if (!(await a.run(() => document.querySelector("#canonical").offsetParent != null))) await a.click("#toggle-source");
+  await pause(400);
+  const typed = await around();
+  check("typing on both sides of a date works", /^\* Call at <\d{4}-\d\d-\d\d \w{3}>\?! now$/.test(typed), typed);
+  await a.keys(BACKSPACE.repeat(2));
+  await a.saved();
+  await pause(400);
+  check("Backspace deletes a date whole", (await around()) === "* Call at ! now", await around());
+  await a.click("#toggle-source");
   check("the sync node has not been started", !existsSync(join(a.data, "live")));
 
   await a.run(() => {
