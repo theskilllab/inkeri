@@ -112,8 +112,11 @@ and hiding `#+` lines and drawers when "Show properties and keywords" is off.
 
 - **Sidebar** (`src/ui/page-tree.ts`): today, the agenda, and pages in a tree of
   folders. A page's folder is its `#+FOLDER:` line, such as `Work/Clients`;
-  **Move to folder** in the page menu edits that line (`src/folder.ts`). Below
-  768 px the sidebar is a drawer.
+  **Move to folder** in the page menu edits that line (`src/folder.ts`).
+- **On a phone**, below 768 px, one thing at a time has the screen: the journal,
+  the pages or the agenda, each with a button at the bottom, or the open note with
+  the format bar at the bottom and a button back to the list it came from
+  (`phoneScreen` in `src/main.ts`).
 - **⌘K or Ctrl+K** (`src/ui/palette.ts`) searches the text of every page and lists
   commands, among them **Import a file**.
 - **/** at the start of a line or after a space (`src/ui/slash.ts`) turns the line

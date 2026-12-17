@@ -127,14 +127,16 @@ const closePanel = async (page) => {
 // Pairing is in Settings → Devices.
 const openDevices = async (page) => {
   if (await page.locator("#settings-view").isHidden()) {
-    // On a phone the sidebar with the settings button is out of sight.
+    // On a phone the settings button is on another screen.
     if (page.viewportSize().width > 500) await page.click("#settings-button");
     else {
       await openPanel(page);
       await page.click("#live-devices");
     }
   }
-  await page.click(".settings-nav-item[data-section=devices]");
+  // A phone goes straight to the section.
+  const item = page.locator(".settings-nav-item[data-section=devices]");
+  if (await item.isVisible()) await item.click();
 };
 const closeSettings = (page) => page.click(".settings-close");
 const picture = async (page, name) => {
@@ -423,7 +425,6 @@ try {
   await f.setViewportSize({ width: 375, height: 667 });
   check("a phone shows the Live button before anything is synced", await f.locator("#toggle-live").isVisible());
   await openPanel(f);
-  await f.waitForTimeout(400); // the sidebar slides away
   const fits = await f.locator("#live-panel").evaluate((panel) => {
     const box = panel.getBoundingClientRect();
     return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;

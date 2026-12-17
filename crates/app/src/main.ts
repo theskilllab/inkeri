@@ -82,6 +82,8 @@ const networkTab = element<HTMLButtonElement>("tab-network");
 const paneContent = element<HTMLDivElement>("pane-content");
 const settingsButton = element<HTMLButtonElement>("settings-button");
 const sidebarToggle = element<HTMLButtonElement>("sidebar-toggle");
+const phoneBack = element<HTMLButtonElement>("phone-back");
+const phoneBar = element<HTMLElement>("phone-bar");
 const sourceToggle = element<HTMLButtonElement>("toggle-source");
 const mapToggle = element<HTMLButtonElement>("toggle-map");
 const networkToggle = element<HTMLButtonElement>("toggle-network");
@@ -107,8 +109,11 @@ const PANES: Record<
 };
 const PANE_IDS = Object.keys(PANES) as OpenPane[];
 
-/** The sidebar is a drawer over the page below this width. */
-const DRAWER_BELOW = 768;
+/** Below this width one thing at a time has the whole screen. */
+const PHONE_BELOW = 768;
+
+/** The buttons at the bottom of a phone's screen, apart from Search. */
+type PhoneTab = "journal" | "pages" | "agenda";
 
 let client: OrgClient;
 let bridge: WasmBridge;
@@ -148,7 +153,9 @@ let model: OrgDocument;
 let ui: UiState;
 let settingsOpen = false;
 let agendaOpen = false;
-let drawerOpen = false;
+/** On a phone: the list the open note lies over, and whether it does. */
+let phoneTab: PhoneTab = "journal";
+let reading = true;
 let settings: SettingsController;
 let agenda: AgendaController;
 let activeHeading: number | null = null;
@@ -188,8 +195,11 @@ agenda = createAgenda({
   actions: {
     today: () => todayIso(),
     openItem: (item) => {
+      const fromAgenda = agendaOpen;
       if (agendaOpen) closeAgendaView();
       void openPage(item.noteId).then(() => {
+        // Back on a phone leads to the list this was chosen from.
+        if (fromAgenda) phoneTab = "agenda";
         window.requestAnimationFrame(() => focusHeading(item.headingPos));
       });
     },
@@ -277,7 +287,7 @@ function journalEntryDates(): Set<string> {
 
 /** Whether the page list takes up the sidebar's free space. */
 function pagesShown(): boolean {
-  return ui.sections.pages && !ui.collapsed.pages;
+  return !isPhone() && ui.sections.pages && !ui.collapsed.pages;
 }
 
 async function flushCurrentPage(): Promise<boolean> {
@@ -525,7 +535,6 @@ async function refreshOpenPageFromStore(): Promise<void> {
 }
 
 async function openPage(noteId: string, recordVisit = true): Promise<void> {
-  closeDrawer();
   if (agendaOpen) closeAgendaView();
   if (paneWriter !== null) flushPaneSync();
   if (!(await flushCurrentPage())) return;
@@ -547,6 +556,7 @@ async function openPage(noteId: string, recordVisit = true): Promise<void> {
     journalDate = row?.kind === "journal" ? row.journalDate : null;
     journalDraft = false;
     mountEditor();
+    showNote();
     if (journalDate) {
       journalFocusDate = journalDate;
       journalMonthShown = journalDate.slice(0, 7);
@@ -627,7 +637,13 @@ async function leavePage(noteId: string): Promise<void> {
   journalDraft = false;
   ui.activePageId = null;
   setSaveState("saved");
+  const [wasReading, tab] = [reading, phoneTab];
   await openTodayJournal();
+  // Deleting a page in a list leaves the list on screen.
+  if (wasReading) return;
+  reading = false;
+  phoneTab = tab;
+  applyLayout();
 }
 
 async function deletePage(noteId: string): Promise<void> {
@@ -1388,9 +1404,9 @@ async function refreshNetwork(): Promise<void> {
 }
 
 async function openPageAt(noteId: string, headingPos: number | null): Promise<void> {
-  closeDrawer();
   if (settingsOpen) closeSettings();
   if (noteId !== activePageId || agendaOpen) await openPage(noteId);
+  else showNote();
   if (headingPos !== null) window.requestAnimationFrame(() => focusHeading(headingPos));
 }
 
@@ -1805,12 +1821,47 @@ function openPageMenu(page: PageSummary, anchor: HTMLElement): void {
   ]);
 }
 
-/** On a narrow screen the sidebar is over the page, and goes once something
- * was chosen in it: otherwise nothing seems to have happened. */
-function closeDrawer(): void {
-  if (!drawerOpen) return;
-  drawerOpen = false;
+function isPhone(): boolean {
+  return window.innerWidth < PHONE_BELOW;
+}
+
+/** What has the screen on a phone. */
+function phoneScreen(): PhoneTab | "note" | "settings" {
+  if (settingsOpen) return "settings";
+  if (agendaOpen) return "agenda";
+  if (reading) return "note";
+  return phoneTab === "agenda" ? "pages" : phoneTab;
+}
+
+/** The open note gets the screen; its list is where Back leads to. */
+function showNote(): void {
+  reading = true;
+  phoneTab = journalDate ? "journal" : "pages";
   applyLayout();
+}
+
+function showPhoneTab(tab: PhoneTab): void {
+  // What was typed is kept, and a keyboard goes away with the note.
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  if (settingsOpen) closeSettings();
+  if (ui.pane !== "none") togglePane("none");
+  if (tab === "agenda") {
+    openAgendaView();
+    return;
+  }
+  if (agendaOpen) closeAgendaView();
+  reading = false;
+  phoneTab = tab;
+  applyLayout();
+}
+
+/** The button at the top left of a phone's screen. */
+function goBack(): void {
+  if (settingsOpen) {
+    if (!settings.back()) closeSettings();
+  } else {
+    showPhoneTab(agendaOpen ? "pages" : phoneTab);
+  }
 }
 
 function renderPageHistoryButtons(): void {
@@ -2000,10 +2051,9 @@ function renderRecentEntries(): void {
 
 async function openJournal(date: string): Promise<void> {
   if (settingsOpen) closeSettings();
-  if (agendaOpen) closeAgendaView();
-  closeDrawer();
   if (paneWriter !== null) flushPaneSync();
   if (!(await flushCurrentPage())) return;
+  if (agendaOpen) closeAgendaView();
   journalMonthShown = date.slice(0, 7);
   journalFocusDate = date;
   try {
@@ -2037,6 +2087,7 @@ async function openJournal(date: string): Promise<void> {
       ui.historyIndex = -1;
       setSaveState("saved");
     }
+    showNote();
     await persistUi();
     clearPaneSync();
     refresh();
@@ -2123,17 +2174,21 @@ function bindShell(): void {
   });
 
   sidebarToggle.addEventListener("click", () => {
-    if (window.innerWidth < DRAWER_BELOW) {
-      drawerOpen = !drawerOpen;
-      if (drawerOpen && ui.pane !== "none") {
-        ui.pane = "none";
-        void persistUi();
-      }
-    } else {
-      ui.sidebarVisible = !ui.sidebarVisible;
-      void persistUi();
+    // ⌘\ with a keyboard on a phone.
+    if (isPhone()) {
+      goBack();
+      return;
     }
+    ui.sidebarVisible = !ui.sidebarVisible;
+    void persistUi();
     applyLayout();
+  });
+  phoneBack.addEventListener("click", goBack);
+  phoneBar.addEventListener("click", (event) => {
+    const button = (event.target as Element).closest<HTMLElement>("[data-tab]");
+    if (!button) return;
+    if (button.dataset.tab === "search") openSearch();
+    else showPhoneTab(button.dataset.tab as PhoneTab);
   });
 
   for (const id of PANE_IDS) {
@@ -2173,12 +2228,7 @@ function bindShell(): void {
     if (paneWriter === "source") flushPaneSync();
   });
   scrim.addEventListener("click", () => {
-    if (drawerOpen) {
-      drawerOpen = false;
-      applyLayout();
-    } else if (ui.pane !== "none") {
-      togglePane("none");
-    }
+    if (ui.pane !== "none") togglePane("none");
   });
 
   settingsButton.addEventListener("click", () => {
@@ -2257,13 +2307,8 @@ function bindShell(): void {
       }
       if (agendaOpen) {
         event.preventDefault();
-        closeAgendaView();
-        return;
-      }
-      if (drawerOpen) {
-        event.preventDefault();
-        drawerOpen = false;
-        applyLayout();
+        if (isPhone()) goBack();
+        else closeAgendaView();
         return;
       }
       if (ui.pane !== "none") {
@@ -2280,7 +2325,6 @@ function bindShell(): void {
   });
 
   window.addEventListener("resize", () => {
-    if (window.innerWidth >= DRAWER_BELOW) drawerOpen = false;
     applyLayout();
   });
 
@@ -2327,7 +2371,6 @@ function togglePane(
   if (wasOpen && (nextPane === "none" || switchingPanels)) flushPaneSync();
   ui.pane = nextPane;
   if (switchingPanels) resetPaneScroll(nextPane);
-  if (ui.pane !== "none") drawerOpen = false;
   if (ui.pane !== "none") closeSettings();
   applyLayout();
   void persistUi();
@@ -2382,21 +2425,23 @@ function trapPaneTab(event: KeyboardEvent): void {
 }
 
 function applySectionState(): void {
+  // On a phone each list has the screen to itself.
+  const phone = isPhone();
   const emptyNote = document.getElementById("sections-empty");
   let visible = 0;
   for (const section of ["pages", "agenda", "journal"] as SidebarSection[]) {
     const node = element(`section-${section}`);
     const toggle = element(`toggle-${section}`);
-    const shown = ui.sections[section];
+    const shown = phone || ui.sections[section];
+    const collapsed = !phone && ui.collapsed[section];
     node.classList.toggle("hidden", !shown);
     toggle.setAttribute("aria-pressed", shown ? "true" : "false");
     toggle.title = `${shown ? "Hide" : "Show"} ${section[0].toUpperCase()}${section.slice(1)}`;
     toggle.setAttribute("aria-label", `${toggle.title} section`);
-    node.classList.toggle("collapsed", ui.collapsed[section]);
-    element(`collapse-${section}`).setAttribute(
-      "aria-expanded",
-      ui.collapsed[section] ? "false" : "true",
-    );
+    node.classList.toggle("collapsed", collapsed);
+    const header = element<HTMLButtonElement>(`collapse-${section}`);
+    header.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    header.disabled = phone;
     if (shown) visible += 1;
   }
   if (emptyNote) emptyNote.hidden = visible !== 0;
@@ -2407,9 +2452,11 @@ function applySectionState(): void {
 }
 
 function applyLayout(): void {
-  const drawerMode = window.innerWidth < DRAWER_BELOW;
+  const phone = isPhone();
+  const screen = phoneScreen();
+  const listShown = phone && (screen === "journal" || screen === "pages");
   const dockPane = isDockedPane();
-  const paneVisible = ui.pane !== "none" && !settingsOpen && !agendaOpen;
+  const paneVisible = ui.pane !== "none" && !settingsOpen && !agendaOpen && !listShown;
   const modalPane = !dockPane && paneVisible;
   const title = PANES[ui.pane === "none" ? "source" : ui.pane].title;
   const previousMode = rightPane.dataset.wasDocked;
@@ -2417,8 +2464,12 @@ function applyLayout(): void {
   const paneTabHadFocus = paneTabs.contains(document.activeElement);
   const paneTitleHadFocus = document.activeElement === paneTitle;
 
-  app.dataset.drawer = drawerMode ? "true" : "false";
-  app.dataset.drawerOpen = drawerOpen ? "true" : "false";
+  const phoneChanged = app.dataset.phone !== (phone ? "true" : "false");
+  app.dataset.phone = phone ? "true" : "false";
+  app.dataset.screen = screen;
+  for (const button of phoneBar.querySelectorAll<HTMLElement>("[data-tab]")) {
+    button.setAttribute("aria-current", button.dataset.tab === screen ? "page" : "false");
+  }
   app.dataset.sidebar = ui.sidebarVisible ? "visible" : "hidden";
   app.dataset.dockPane = dockPane ? "true" : "false";
   app.dataset.pane = paneVisible ? "open" : "closed";
@@ -2431,9 +2482,8 @@ function applyLayout(): void {
   else rightPane.removeAttribute("aria-modal");
   rightPane.setAttribute("aria-hidden", paneVisible ? "false" : "true");
 
-  const sidebarInert = drawerMode && !drawerOpen;
-  sidebar.toggleAttribute("inert", sidebarInert || modalPane);
-  sidebar.setAttribute("aria-hidden", sidebarInert || modalPane ? "true" : "false");
+  sidebar.toggleAttribute("inert", modalPane);
+  sidebar.setAttribute("aria-hidden", modalPane ? "true" : "false");
   centre?.toggleAttribute("inert", modalPane);
   centre?.setAttribute("aria-hidden", modalPane ? "true" : "false");
   for (const id of PANE_IDS) {
@@ -2473,22 +2523,11 @@ function applyLayout(): void {
   } else if (wasVisible && !paneVisible && paneOpener) {
     paneOpener.focus();
   }
-  scrim.classList.toggle(
-    "hidden",
-    !((drawerMode && drawerOpen) || (!dockPane && paneVisible)),
-  );
-  sidebarToggle.setAttribute(
-    "aria-label",
-    drawerMode
-      ? drawerOpen
-        ? "Hide sidebar"
-        : "Show sidebar"
-      : ui.sidebarVisible
-        ? "Hide sidebar"
-        : "Show sidebar",
-  );
+  scrim.classList.toggle("hidden", dockPane || !paneVisible);
+  sidebarToggle.setAttribute("aria-label", ui.sidebarVisible ? "Hide sidebar" : "Show sidebar");
   settingsButton.setAttribute("aria-pressed", settingsOpen ? "true" : "false");
   renderBreadcrumb();
+  if (phoneChanged) applySectionState();
 }
 
 function openAgendaView(): void {
@@ -2497,7 +2536,7 @@ function openAgendaView(): void {
 }
 
 function showAgendaView(recordVisit: boolean): void {
-  closeDrawer();
+  phoneTab = "agenda";
   if (!agendaOpen) {
     agendaOpen = true;
     agendaView.classList.remove("hidden");
@@ -2521,8 +2560,8 @@ function showAgendaView(recordVisit: boolean): void {
 
 function closeAgendaView(): void {
   if (!agendaOpen) return;
-  closeDrawer();
   agendaOpen = false;
+  reading = true;
   agenda.close();
   agendaView.classList.add("hidden");
   agendaFullView.setAttribute("aria-current", "false");
@@ -2588,8 +2627,11 @@ async function toggleAgendaDone(item: AgendaItem, done: boolean): Promise<void> 
 }
 
 function openSettings(section?: string): void {
-  closeDrawer();
-  if (agendaOpen) closeAgendaView();
+  if (agendaOpen) {
+    closeAgendaView();
+    // On a phone there is a list behind the settings, not the note.
+    reading = false;
+  }
   settingsOpen = true;
   settings.open(section);
   app.dataset.settings = "open";
@@ -2599,7 +2641,6 @@ function openSettings(section?: string): void {
 
 function closeSettings(): void {
   if (!settingsOpen) return;
-  closeDrawer();
   settingsOpen = false;
   settings.close();
   app.dataset.settings = "closed";

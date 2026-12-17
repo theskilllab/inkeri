@@ -43,6 +43,9 @@
   --shadow-menu: 0 12px 32px rgba(16, 24, 32, 0.22);
   --shadow-modal: 0 24px 60px rgba(16, 24, 32, 0.25);
 
+  /* Under a keyboard there is no home indicator to keep clear of. */
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
   --dur-fast: 120ms;
   --dur: 160ms;
   --dur-pane: 200ms;
@@ -187,14 +190,6 @@ svg {
 
 .app[data-dock-pane="true"][data-pane="open"][data-sidebar="hidden"] {
   grid-template-columns: minmax(0, 1fr) var(--pane-w);
-}
-
-.app[data-drawer="true"] {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.app[data-drawer="true"] .sidebar {
-  display: flex;
 }
 
 /* Sidebar ---------------------------------------------------------------- */
@@ -1043,7 +1038,7 @@ svg {
   font: 0.8rem ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 767px) {
   /* Little room beside the title at this width: the Live button is only its
      dot. It stays there when nothing is synced, as the only way to pair. */
   .live-button {
@@ -1102,14 +1097,6 @@ svg {
 .format-bar .icon-button {
   width: 34px;
   height: 34px;
-}
-
-@media (max-width: 767px) {
-  .format-bar {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
 }
 
 .format-separator {
@@ -1932,24 +1919,7 @@ button.ghost:disabled {
   }
 }
 
-/* Drawer (iPad portrait and narrow windows) ------------------------------ */
-
-.app[data-drawer="true"] .sidebar {
-  position: fixed;
-  top: var(--view-top, 0);
-  bottom: var(--view-bottom, 0);
-  left: 0;
-  z-index: 50;
-  width: 320px;
-  max-width: 85vw;
-  transform: translateX(-100%);
-  transition: transform var(--dur-pane) ease-out;
-}
-
-.app[data-drawer="true"][data-drawer-open="true"] .sidebar {
-  transform: translateX(0);
-  box-shadow: var(--shadow-menu);
-}
+/* Views over the page ---------------------------------------------------- */
 
 .app[data-settings="open"] .page-view {
   display: none;
@@ -1957,7 +1927,7 @@ button.ghost:disabled {
 
 .app[data-settings="open"] .save-state,
 .app[data-settings="open"] .pane-switches {
-  visibility: hidden;
+  display: none;
 }
 
 .app[data-dock-pane="false"] .right-pane {
@@ -2208,10 +2178,8 @@ button.ghost:disabled {
 }
 
 .app[data-agenda="open"] .save-state,
-.app[data-agenda="open"] #toggle-source,
-.app[data-agenda="open"] #toggle-network,
-.app[data-agenda="open"] #toggle-map {
-  visibility: hidden;
+.app[data-agenda="open"] .pane-switches {
+  display: none;
 }
 
 .section-count.is-late {
@@ -3009,14 +2977,18 @@ dialog.prompt-dialog {
   padding-top: env(safe-area-inset-top);
 }
 
+html[data-covered] {
+  --safe-bottom: 0px;
+}
+
 .sidebar {
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: var(--safe-bottom);
   padding-left: env(safe-area-inset-left);
 }
 
 .right-pane {
   padding-right: env(safe-area-inset-right);
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: var(--safe-bottom);
 }
 
 /* Status colours, the same wherever a keyword shows ------------------------- */
@@ -3208,4 +3180,153 @@ html[data-scanning] body > :not(.scan-view) {
   aspect-ratio: 1;
   border: 3px solid #fff;
   border-radius: 16px;
+}
+
+/* Phone --------------------------------------------------------------------
+
+   One thing at a time has the whole screen: a list, the agenda, the settings
+   or the note. `data-screen` says which; `phoneScreen` in `main.ts` sets it. */
+
+.phone-bar,
+.app:not([data-phone="true"]) #phone-back,
+.app[data-phone="true"] #sidebar-toggle {
+  display: none;
+}
+
+.app[data-phone="true"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+.app[data-phone="true"] .sidebar {
+  display: none;
+  padding-bottom: 0;
+  border-right: 0;
+}
+
+.app[data-phone="true"]:is([data-screen="journal"], [data-screen="pages"]) .sidebar {
+  display: flex;
+}
+
+.app[data-phone="true"]:is([data-screen="journal"], [data-screen="pages"]) .centre,
+.app[data-phone="true"][data-screen="pages"] .side-section:not([data-section="pages"]),
+.app[data-phone="true"][data-screen="journal"] .side-section:not([data-section="journal"]),
+.app[data-phone="true"] .sidebar-toolbar > #page-back,
+.app[data-phone="true"] .sidebar-toolbar > #page-forward,
+.app[data-phone="true"] .section-toggles,
+.app[data-phone="true"] .section-toggle .ico {
+  display: none;
+}
+
+.app[data-phone="true"] .sidebar-toolbar {
+  justify-content: flex-end;
+  padding: 0 var(--s3) 0 var(--s4);
+}
+
+.app[data-phone="true"] .side-section.side-section {
+  flex: 1 1 0;
+  max-height: none;
+  border-top: 0;
+}
+
+.app[data-phone="true"] .section-toggle {
+  cursor: default;
+}
+
+.app[data-phone="true"]:not([data-screen="note"], [data-screen="settings"]) .phone-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding-bottom: var(--safe-bottom);
+  border-top: 1px solid var(--line);
+  background: var(--side);
+}
+
+.phone-bar button {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  height: 56px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8571rem;
+  cursor: pointer;
+}
+
+.phone-bar button:focus-visible {
+  outline-offset: -2px;
+}
+
+.phone-bar button[aria-current="page"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.phone-bar .ico {
+  width: 22px;
+  height: 22px;
+}
+
+/* Within reach of the thumb, and on top of a keyboard. */
+.app[data-phone="true"] .format-bar {
+  order: 2;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: var(--s1) var(--s2) calc(var(--s1) + var(--safe-bottom));
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+  background: var(--side);
+  scrollbar-width: none;
+}
+
+.app[data-phone="true"] .format-bar .icon-button {
+  width: 44px;
+  height: 44px;
+}
+
+.app[data-phone="true"] .toast-region {
+  bottom: calc(var(--s3) + 56px + var(--safe-bottom) + var(--view-bottom, 0px));
+}
+
+.app[data-phone="true"] .settings-layout {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.app[data-phone="true"] .settings-layout[data-level="section"] .settings-nav,
+.app[data-phone="true"] .settings-layout[data-level="list"] .settings-content {
+  display: none;
+}
+
+.app[data-phone="true"] .settings-nav {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: var(--s4) var(--s2) var(--s6);
+  border: 0;
+  background: var(--bg);
+}
+
+.app[data-phone="true"] .settings-nav-title {
+  display: block;
+}
+
+.app[data-phone="true"] .settings-nav-item {
+  flex: none;
+  height: 48px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.app[data-phone="true"] .settings-nav-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.app[data-phone="true"] .settings-content {
+  padding: var(--s4) var(--s4) calc(var(--s8) + var(--safe-bottom));
 }

@@ -38,6 +38,8 @@ export interface SettingsCallbacks {
 export interface SettingsController {
   /** Shows the settings, at `section` when given. */
   open: (section?: string) => void;
+  /** On a phone, from a section to the list of them; false when already there. */
+  back: () => boolean;
   close: () => void;
 }
 
@@ -500,6 +502,7 @@ export function initSettings(
       button.dataset.section = section.id;
       button.addEventListener("click", () => {
         active = section;
+        layout.dataset.level = "section";
         renderContent();
       });
       nav.append(button);
@@ -514,7 +517,17 @@ export function initSettings(
   function open(section?: string): void {
     active = SECTIONS.find((candidate) => candidate.id === section) ?? active;
     build();
+    // A phone shows the list of sections first, then one of them.
+    host.firstElementChild?.setAttribute("data-level", section ? "section" : "list");
     host.classList.remove("hidden");
+  }
+
+  function back(): boolean {
+    const layout = host.querySelector<HTMLElement>(".settings-layout");
+    if (layout?.dataset.level !== "section") return false;
+    layout.dataset.level = "list";
+    callbacks.devices.close();
+    return true;
   }
 
   function close(): void {
@@ -523,5 +536,5 @@ export function initSettings(
     host.classList.add("hidden");
   }
 
-  return { open, close };
+  return { open, back, close };
 }
