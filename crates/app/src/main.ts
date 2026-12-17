@@ -1,4 +1,5 @@
 import "./styles.css";
+import "./themes.css";
 import { createDocEditor } from "./doc/editor";
 import type { DocEditor, ScheduleRequest, StampRequest, TextStyle } from "./doc/editor";
 import "./doc/doc.css";
@@ -47,8 +48,10 @@ import {
 import { openSchedule } from "./ui/schedule";
 import { showToast } from "./ui/toast";
 import { followVisibleArea } from "./ui/viewport";
+import { joinTitleBar } from "./ui/window";
 
 fillIcons();
+void joinTitleBar([...document.querySelectorAll<HTMLElement>(".sidebar-toolbar, .centre-bar")]);
 
 const app = element<HTMLDivElement>("app");
 const sidebar = element<HTMLElement>("sidebar");
@@ -111,6 +114,8 @@ const PANE_IDS = Object.keys(PANES) as OpenPane[];
 
 /** Below this width one thing at a time has the whole screen. */
 const PHONE_BELOW = 768;
+/** Window widths below this have the sidebar over the note. */
+const FLOAT_BELOW = 1024;
 
 /** The buttons at the bottom of a phone's screen, apart from Search. */
 type PhoneTab = "journal" | "pages" | "agenda";
@@ -156,6 +161,8 @@ let agendaOpen = false;
 /** On a phone: the list the open note lies over, and whether it does. */
 let phoneTab: PhoneTab = "journal";
 let reading = true;
+/** The sidebar is open over the note; see `sidebarFloats`. */
+let sidebarOver = false;
 let settings: SettingsController;
 let agenda: AgendaController;
 let activeHeading: number | null = null;
@@ -1825,6 +1832,26 @@ function isPhone(): boolean {
   return window.innerWidth < PHONE_BELOW;
 }
 
+/** Too narrow for the sidebar beside the note, as on an iPad held upright. */
+function sidebarFloats(): boolean {
+  return !isPhone() && window.innerWidth < FLOAT_BELOW;
+}
+
+function sidebarShown(): boolean {
+  return sidebarFloats() ? sidebarOver : ui.sidebarVisible;
+}
+
+/** Shows or puts away the sidebar over the note. */
+function floatSidebar(open: boolean, refocus = true): void {
+  if (sidebarOver === open) return;
+  sidebarOver = open;
+  if (open && ui.pane !== "none") togglePane("none");
+  applyLayout();
+  if (!sidebarFloats()) return;
+  if (open) (sidebar.querySelector<HTMLElement>('[aria-current="page"]') ?? element("search-button")).focus();
+  else if (refocus) sidebarToggle.focus();
+}
+
 /** What has the screen on a phone. */
 function phoneScreen(): PhoneTab | "note" | "settings" {
   if (settingsOpen) return "settings";
@@ -1835,6 +1862,7 @@ function phoneScreen(): PhoneTab | "note" | "settings" {
 
 /** The open note gets the screen; its list is where Back leads to. */
 function showNote(): void {
+  sidebarOver = false;
   reading = true;
   phoneTab = journalDate ? "journal" : "pages";
   applyLayout();
@@ -2180,6 +2208,10 @@ function bindShell(): void {
       goBack();
       return;
     }
+    if (sidebarFloats()) {
+      floatSidebar(!sidebarOver);
+      return;
+    }
     ui.sidebarVisible = !ui.sidebarVisible;
     void persistUi();
     applyLayout();
@@ -2229,6 +2261,10 @@ function bindShell(): void {
     if (paneWriter === "source") flushPaneSync();
   });
   scrim.addEventListener("click", () => {
+    if (sidebarFloats() && sidebarOver) {
+      floatSidebar(false);
+      return;
+    }
     if (ui.pane !== "none") togglePane("none");
   });
 
@@ -2301,6 +2337,11 @@ function bindShell(): void {
     }
     if (event.key === "Escape") {
       if (dialogOpen()) return;
+      if (sidebarFloats() && sidebarOver) {
+        event.preventDefault();
+        floatSidebar(false);
+        return;
+      }
       if (settingsOpen) {
         event.preventDefault();
         closeSettings();
@@ -2474,7 +2515,11 @@ function applyLayout(): void {
   for (const button of phoneBar.querySelectorAll<HTMLElement>("[data-tab]")) {
     button.setAttribute("aria-current", button.dataset.tab === screen ? "page" : "false");
   }
-  app.dataset.sidebar = ui.sidebarVisible ? "visible" : "hidden";
+  const floats = sidebarFloats();
+  if (!floats) sidebarOver = false;
+  const modalSidebar = floats && sidebarOver;
+  app.dataset.sidebar = sidebarShown() ? "visible" : "hidden";
+  app.dataset.float = floats ? "true" : "false";
   app.dataset.dockPane = dockPane ? "true" : "false";
   app.dataset.pane = paneVisible ? "open" : "closed";
   app.dataset.settings = settingsOpen ? "open" : "closed";
@@ -2488,8 +2533,8 @@ function applyLayout(): void {
 
   sidebar.toggleAttribute("inert", modalPane);
   sidebar.setAttribute("aria-hidden", modalPane ? "true" : "false");
-  centre?.toggleAttribute("inert", modalPane);
-  centre?.setAttribute("aria-hidden", modalPane ? "true" : "false");
+  centre?.toggleAttribute("inert", modalPane || modalSidebar);
+  centre?.setAttribute("aria-hidden", modalPane || modalSidebar ? "true" : "false");
   for (const id of PANE_IDS) {
     const { toggle, tab, panel } = PANES[id];
     const active = ui.pane === id;
@@ -2527,8 +2572,8 @@ function applyLayout(): void {
   } else if (wasVisible && !paneVisible && paneOpener) {
     paneOpener.focus();
   }
-  scrim.classList.toggle("hidden", dockPane || !paneVisible);
-  sidebarToggle.setAttribute("aria-label", ui.sidebarVisible ? "Hide sidebar" : "Show sidebar");
+  scrim.classList.toggle("hidden", !modalPane && !modalSidebar);
+  sidebarToggle.setAttribute("aria-label", sidebarShown() ? "Hide sidebar" : "Show sidebar");
   settingsButton.setAttribute("aria-pressed", settingsOpen ? "true" : "false");
   renderBreadcrumb();
   if (phoneChanged) applySectionState();
@@ -2540,6 +2585,7 @@ function openAgendaView(): void {
 }
 
 function showAgendaView(recordVisit: boolean): void {
+  sidebarOver = false;
   phoneTab = "agenda";
   if (!agendaOpen) {
     agendaOpen = true;
@@ -2637,6 +2683,7 @@ function openSettings(section?: string): void {
     reading = false;
   }
   settingsOpen = true;
+  sidebarOver = false;
   settings.open(section);
   app.dataset.settings = "open";
   settingsButton.setAttribute("aria-pressed", "true");

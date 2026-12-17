@@ -1,7 +1,8 @@
 import type { ImportPlan, ImportResult } from "../import";
 import { create } from "./dom";
 import { icon } from "./icons";
-import type { TextSize, ThemeMode } from "./state";
+import type { TextSize } from "./state";
+import { THEMES, type ThemeMode } from "./themes";
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -168,6 +169,58 @@ export function initSettings(
       group.append(button);
     }
     return group;
+  }
+
+  function themePicker(current: ThemeMode, onSelect: (id: ThemeMode) => void): HTMLElement {
+    const picker = create("div", "themes");
+    picker.setAttribute("role", "radiogroup");
+    picker.setAttribute("aria-label", "Theme");
+    const buttons: HTMLButtonElement[] = [];
+    const choose = (index: number) => {
+      buttons.forEach((button, at) => {
+        button.setAttribute("aria-checked", at === index ? "true" : "false");
+        button.tabIndex = at === index ? 0 : -1;
+      });
+      onSelect(THEMES[index].id);
+    };
+    for (const name of new Set(THEMES.map((theme) => theme.group))) {
+      const row = create("div", "theme-row");
+      THEMES.forEach((theme, index) => {
+        if (theme.group !== name) return;
+        const button = create("button", "theme");
+        button.type = "button";
+        button.dataset.theme = theme.id;
+        button.setAttribute("role", "radio");
+        button.setAttribute("aria-checked", theme.id === current ? "true" : "false");
+        button.tabIndex = theme.id === current ? 0 : -1;
+        const picture = create("span", "theme-picture");
+        picture.setAttribute("aria-hidden", "true");
+        ["--p-bg", "--p-side", "--p-ink", "--p-accent"].forEach((property, at) =>
+          picture.style.setProperty(property, theme.colours[at]),
+        );
+        picture.append(create("span", "theme-side"), create("span", "theme-text"));
+        const label = create("span", "theme-name", theme.name);
+        label.append(icon("check"));
+        button.append(picture, label);
+        button.addEventListener("click", () => {
+          if (button.getAttribute("aria-checked") !== "true") choose(index);
+        });
+        button.addEventListener("keydown", (event) => {
+          const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+          if (!step) return;
+          event.preventDefault();
+          const next = (index + step + THEMES.length) % THEMES.length;
+          choose(next);
+          buttons[next].focus();
+        });
+        buttons[index] = button;
+        row.append(button);
+      });
+      const group = create("div", "theme-group");
+      group.append(create("span", "theme-group-name", name), row);
+      picker.append(group);
+    }
+    return picker;
   }
 
   function toggleSwitch(checked: boolean, label: string, onToggle: (value: boolean) => void): HTMLElement {
@@ -417,17 +470,10 @@ export function initSettings(
   function renderAppearanceSection(content: HTMLElement): void {
     const appearance = callbacks.appearance();
     const themeRow = row(
-      "Colour mode",
+      "Theme",
       "System follows your device and changes with it.",
-      segmented(
-        [
-          { id: "system", label: "System" },
-          { id: "light", label: "Light" },
-          { id: "dark", label: "Dark" },
-        ],
-        appearance.theme,
-        (id) => void persistAppearance({ theme: id as ThemeMode }),
-      ),
+      themePicker(appearance.theme, (theme) => void persistAppearance({ theme })),
+      true,
     );
     const sizeRow = row(
       "Text size",

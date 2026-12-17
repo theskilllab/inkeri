@@ -1,3 +1,5 @@
+import { isTheme, THEMES, type ThemeMode } from "./themes";
+
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
 /** iPad and iPhone. An iPad calls itself a Mac, but no Mac has a touch screen. */
@@ -6,7 +8,6 @@ export const isIos =
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 export const isMac = !isIos && /^Mac/.test(navigator.platform);
 
-export type ThemeMode = "system" | "light" | "dark";
 export type TextSize = "small" | "default" | "large";
 export type SidebarSection = "pages" | "agenda" | "journal";
 export type PaneId = "none" | "source" | "map" | "network";
@@ -97,10 +98,7 @@ function normalise(raw: RawUiState): UiState {
       raw.pane === "none"
         ? raw.pane
         : fallback.pane,
-    theme:
-      raw.theme === "light" || raw.theme === "dark" || raw.theme === "system"
-        ? raw.theme
-        : fallback.theme,
+    theme: isTheme(raw.theme) ? raw.theme : fallback.theme,
     textSize:
       raw.textSize === "small" ||
       raw.textSize === "default" ||
@@ -152,17 +150,17 @@ export async function saveUiState(state: UiState): Promise<void> {
 }
 
 export function resolvedTheme(mode: ThemeMode): "light" | "dark" {
-  if (mode === "system") {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
-  }
-  return mode;
+  return (
+    THEMES.find((theme) => theme.id === mode)?.scheme ??
+    (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+  );
 }
 
 export function applyAppearance(state: UiState): void {
   const root = document.documentElement;
   root.dataset.theme = resolvedTheme(state.theme);
+  if (["system", "light", "dark"].includes(state.theme)) delete root.dataset.palette;
+  else root.dataset.palette = state.theme;
   root.dataset.textSize = state.textSize;
   root.dataset.showMetadata = state.showMetadata ? "true" : "false";
 }

@@ -1,4 +1,9 @@
-# Inkeri
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/inkeri-wordmark-dark.svg">
+    <img src="docs/brand/inkeri-wordmark.svg" alt="Inkeri" height="56">
+  </picture>
+</h1>
 
 Inkeri is a notes app for [org-mode](https://orgmode.org) files. You edit
 formatted text; underneath, every note is one plain org file you can view at any

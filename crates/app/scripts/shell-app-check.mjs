@@ -80,6 +80,53 @@ async function focusEnd() {
   await page.waitForTimeout(80);
 }
 
+/** An iPad held upright: the sidebar comes over the note. */
+async function tablet() {
+  const upright = await browser.newContext({ viewport: { width: 820, height: 1100 }, hasTouch: true });
+  const page = await upright.newPage();
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await page.goto(`${base}/index.html`);
+  await page.waitForSelector("#editor .odoc");
+  const shown = () => page.locator("#sidebar").isVisible();
+  check("upright, the note has the width", !(await shown()) && (await page.locator(".centre").boundingBox()).width === 820);
+  await page.click("#sidebar-toggle");
+  check("the sidebar comes over it", (await shown()) && (await page.locator(".centre").boundingBox()).width === 820);
+  check("the note waits behind it", await page.evaluate(() => document.querySelector(".centre").inert && document.querySelector("#sidebar").contains(document.activeElement)));
+  await page.keyboard.press("Escape");
+  check("Escape puts it away", !(await shown()) && (await page.evaluate(() => document.activeElement.id)) === "sidebar-toggle");
+  await page.click("#sidebar-toggle");
+  await page.mouse.click(700, 600);
+  check("so does a touch beside it", !(await shown()));
+  await page.click("#sidebar-toggle");
+  await page.click("#journal-today");
+  await page.waitForFunction(() => document.querySelector("#sidebar").getClientRects().length === 0);
+  check("and opening something", !(await page.evaluate(() => document.querySelector(".centre").inert)));
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.waitForFunction(() => document.querySelector("#app").dataset.float === "false");
+  check("on its side it is beside the note", (await shown()) && (await page.locator(".centre").boundingBox()).x > 250);
+  await upright.close();
+}
+
+async function themes(page) {
+  const look = () =>
+    page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.palette ?? "", getComputedStyle(document.body).backgroundColor].join());
+  await page.click("#settings-button");
+  await page.click("[data-section=appearance]");
+  await page.click(".theme[data-theme=catppuccin-mocha]");
+  check("a theme can be chosen", (await look()) === "dark,catppuccin-mocha,rgb(30, 30, 46)", await look());
+  await page.keyboard.press("ArrowUp");
+  check("and with the arrow keys", (await look()) === "dark,catppuccin-macchiato,rgb(36, 39, 58)", await look());
+  await page.reload();
+  await page.waitForSelector("#editor .odoc");
+  await page.waitForFunction(() => document.documentElement.dataset.palette);
+  check("it stays after a restart", (await look()) === "dark,catppuccin-macchiato,rgb(36, 39, 58)", await look());
+  await page.click("#settings-button");
+  await page.click("[data-section=appearance]");
+  await page.click(".theme[data-theme=light]");
+  check("and goes again", (await look()) === "light,,rgb(251, 252, 253)", await look());
+  await page.keyboard.press("Escape");
+}
+
 /**
  * A phone: one thing at a time has the screen, and a keyboard covers part of
  * it. No browser here has such a keyboard, so `visualViewport` is played:
@@ -608,6 +655,8 @@ try {
 
   if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT });
 
+  await themes(page);
+  await tablet();
   await phone();
 
   check("no page errors", errors.length === 0, errors.join(" | "));

@@ -51,7 +51,7 @@
   --dur-pane: 200ms;
   --dur-flash: 1400ms;
 
-  --side-w: 288px;
+  --side-w: 304px;
   --pane-w: 380px;
   --hdr-h: 48px;
   --set-nav-w: 240px;
@@ -204,6 +204,35 @@ svg {
 
 .app[data-sidebar="hidden"] .sidebar {
   display: none;
+}
+
+/* On an iPad held upright the sidebar is over the note, not beside it. */
+.app[data-float="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.app[data-float="true"] .sidebar {
+  position: fixed;
+  top: var(--view-top, 0);
+  bottom: var(--view-bottom, 0);
+  left: 0;
+  z-index: 40;
+  width: min(var(--side-w), 100%);
+  box-shadow: 12px 0 32px rgba(0, 0, 0, 0.18);
+  animation: sidebar-in var(--dur-pane) ease-out;
+}
+
+@keyframes sidebar-in {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+
+/* On a Mac the window's own buttons are in the app's top bar, on the left. */
+html[data-window-buttons] .sidebar-toolbar,
+html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) .centre-bar {
+  padding-left: 84px;
 }
 
 .app[data-dock-pane="true"][data-pane="open"] {
@@ -1295,6 +1324,117 @@ button.ghost:disabled {
   font-weight: 600;
 }
 
+/* Each theme as a small picture of the app in its colours. */
+.themes,
+.theme-group {
+  display: grid;
+  gap: var(--s4);
+  width: 100%;
+}
+
+.theme-group {
+  gap: var(--s2);
+}
+
+.theme-group-name {
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.theme-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: var(--s2);
+}
+
+.theme {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.theme:focus-visible {
+  border-radius: var(--r-lg);
+}
+
+@media (any-hover: hover) {
+  .theme:hover {
+    border-color: var(--muted);
+  }
+}
+
+.theme[aria-checked="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.theme-picture {
+  display: grid;
+  grid-template-columns: 28% 1fr;
+  height: 48px;
+  overflow: hidden;
+  border: 1px solid rgba(128, 128, 128, 0.28);
+  border-radius: 5px;
+}
+
+.theme-side {
+  background: var(--p-side);
+}
+
+.theme-text {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  padding: 0 var(--s2);
+  background: var(--p-bg);
+}
+
+.theme-text::before,
+.theme-text::after {
+  width: 60%;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--p-ink);
+  opacity: 0.75;
+  content: "";
+}
+
+.theme-text::after {
+  width: 32%;
+  background: var(--p-accent);
+  opacity: 1;
+}
+
+.theme-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-small);
+  font-weight: 500;
+}
+
+.theme-name .ico {
+  width: 14px;
+  height: 14px;
+  margin-left: auto;
+  color: var(--accent);
+  visibility: hidden;
+}
+
+.theme[aria-checked="true"] .theme-name .ico {
+  visibility: visible;
+}
+
 .switch {
   position: relative;
   width: 40px;
@@ -1360,12 +1500,6 @@ button.ghost:disabled {
   from {
     opacity: 0;
     transform: translateX(24px);
-  }
-}
-
-@media (max-width: 1023px) {
-  :root {
-    --side-w: 248px;
   }
 }
 

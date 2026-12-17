@@ -618,6 +618,9 @@ html[data-show-metadata="false"] .odoc .odoc-raw[data-role="drawer"]:not(.odoc-h
     padding: 24px 16px 0 calc(16px + var(--odoc-gutter));
   }
 
+  /* Scrolling sideways in a narrow box is no way to read. */
+  .odoc .odoc-src pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
   /* The dates can be tapped, and the format bar has the button too. */
   .odoc .odoc-sched { display: none; }
 

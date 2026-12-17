@@ -113,6 +113,12 @@ and hiding `#+` lines and drawers when "Show properties and keywords" is off.
 - **Sidebar** (`src/ui/page-tree.ts`): today, the agenda, and pages in a tree of
   folders. A page's folder is its `#+FOLDER:` line, such as `Work/Clients`;
   **Move to folder** in the page menu edits that line (`src/folder.ts`).
+- **On an iPad held upright**, below 1024 px, the sidebar comes over the note and
+  goes away when something is opened (`sidebarFloats` in `src/main.ts`).
+- **On a Mac** the window has no title bar of its own: its buttons are over the
+  app's top bar, which also moves the window (`src/ui/window.ts`).
+- **Themes** are listed in `src/ui/themes.ts`, with their colours in
+  `src/themes.css`. A new one needs an entry in both.
 - **On a phone**, below 768 px, one thing at a time has the screen: the journal,
   the pages or the agenda, each with a button at the bottom, or the open note with
   the format bar at the bottom and a button back to the list it came from

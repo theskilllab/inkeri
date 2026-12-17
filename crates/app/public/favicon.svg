@@ -1,9 +1,9 @@
 <!-- The browser tab, cut close. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect x="0" y="0" width="1024" height="1024" rx="200" fill="#0E5259"/>
-  <g transform="translate(95.9 128.5) scale(7.447)">
-    <rect x="40.5" y="46" width="19" height="48" rx="2" fill="#fff"/>
-    <circle cx="50" cy="27" r="14" fill="#fff"/>
-    <path d="M40 22C42 10 60 8 66 22C70 32 66 44 72 56C74 62 76 66 80 70" fill="none" stroke="#2ED3C6" stroke-width="9" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="t">
+  <title id="t">Inkeri</title>
+  <rect width="1024" height="1024" rx="200" fill="#0b6b6b"/>
+  <g transform="translate(512 512) scale(10) translate(-48 -48.5)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M48 44V84" stroke="#ffffff" stroke-width="11"/>
+    <path d="M48 7V29M38.47 23.5L57.53 12.5M38.47 12.5L57.53 23.5" stroke="#bff0ea" stroke-width="6.5"/>
   </g>
 </svg>
