@@ -59,8 +59,9 @@ export function attachSlashMenu(editor: Editor, items: SlashItem[]): () => void 
     if (typed === null) return;
     const { from } = editor.state.selection;
     editor.view.dispatch(editor.state.tr.delete(from - typed.length - 1, from));
-    item.run();
+    // First, as what it opens may take the focus.
     editor.view.focus();
+    item.run();
   };
   const update = () => {
     const wanted = editor.isFocused ? (query()?.toLowerCase() ?? null) : null;
@@ -91,6 +92,9 @@ export function attachSlashMenu(editor: Editor, items: SlashItem[]): () => void 
     );
     menu.hidden = false;
     mark();
+    place();
+  };
+  const place = () => {
     const at = editor.view.coordsAtPos(editor.state.selection.from);
     const seen = visibleArea();
     // Above a keyboard there may be no room for all of it on either side.
@@ -101,6 +105,14 @@ export function attachSlashMenu(editor: Editor, items: SlashItem[]): () => void 
     if (menu.offsetHeight > Math.max(under, over)) menu.style.maxHeight = `${Math.max(under, over)}px`;
     menu.style.left = `${Math.min(at.left, window.innerWidth - menu.offsetWidth - 8)}px`;
     menu.style.top = `${below ? at.bottom + 6 : at.top - menu.offsetHeight - 6}px`;
+  };
+  /** Typing may scroll the note a moment later, so the menu goes along. */
+  const onScroll = (event: Event) => {
+    if (menu.hidden || (event.target instanceof Node && menu.contains(event.target))) return;
+    const note = editor.view.dom.closest("#editor-region")?.getBoundingClientRect();
+    const at = editor.view.coordsAtPos(editor.state.selection.from);
+    if (note && (at.bottom < note.top || at.top > note.bottom)) hide();
+    else place();
   };
   const onKey = (event: KeyboardEvent) => {
     if (menu.hidden || event.isComposing) return;
@@ -121,10 +133,10 @@ export function attachSlashMenu(editor: Editor, items: SlashItem[]): () => void 
   // Before the editor's own keys, or Enter would split the line.
   const host = editor.view.dom.parentElement ?? editor.view.dom;
   host.addEventListener("keydown", onKey, true);
-  document.addEventListener("scroll", hide, true);
+  document.addEventListener("scroll", onScroll, true);
   return () => {
     host.removeEventListener("keydown", onKey, true);
-    document.removeEventListener("scroll", hide, true);
+    document.removeEventListener("scroll", onScroll, true);
     menu.remove();
   };
 }

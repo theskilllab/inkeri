@@ -473,7 +473,13 @@ export function createDocEditor(
         live.commands.focus(position ?? "start");
         return;
       }
-      live.commands.focus(where ?? null);
+      if (where === undefined) {
+        // At once: Tiptap waits a frame, in which typed letters are lost.
+        live.view.focus();
+        live.commands.scrollIntoView();
+        return;
+      }
+      live.commands.focus(where);
     },
     revealCaret: () => live.view.dispatch(live.state.tr.scrollIntoView()),
     focusHeading: (index, atEnd = false) => {

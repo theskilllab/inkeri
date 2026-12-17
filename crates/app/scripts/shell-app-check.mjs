@@ -381,14 +381,45 @@ try {
   await page.click("#add-line");
   const chips = page.locator(".odoc-stamp");
   await page.keyboard.type("On /date");
+  const scrolled = await page.evaluate(async () => {
+    const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const menu = document.querySelector(".slash-menu");
+    const region = document.querySelector("#editor-region");
+    // Room to scroll in, whatever the length of the note.
+    document.querySelector("#editor").style.paddingBottom = "900px";
+    await frame();
+    const away = () => Math.round(menu.getBoundingClientRect().top - getSelection().getRangeAt(0).getBoundingClientRect().top);
+    const before = [away(), region.scrollTop];
+    region.scrollTop += 12;
+    await frame();
+    const after = [away(), region.scrollTop];
+    document.querySelector("#editor").style.paddingBottom = "";
+    await frame();
+    return { open: !menu.hidden, moved: after[1] - before[1], before: before[0], after: after[0] };
+  });
+  check(
+    "the menu stays at the caret when the note scrolls",
+    scrolled.open && scrolled.moved === 12 && Math.abs(scrolled.before - scrolled.after) <= 1,
+    JSON.stringify(scrolled),
+  );
   await page.keyboard.press("Enter");
+  await page.waitForSelector(".schedule-popover");
+  check("the date field has the focus", await page.evaluate(() => document.activeElement?.id === "schedule-date"));
   const inADay = await page.evaluate(() => {
     const day = new Date(Date.now() + 86_400_000);
     return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
   });
   await page.locator(".schedule-quick-button", { hasText: "Tomorrow" }).click();
   await page.locator(".schedule-primary", { hasText: "Insert" }).click();
-  await page.keyboard.type("we sow /date");
+  await page.keyboard.type("we sow /");
+  const list = await page.evaluate(async () => {
+    const menu = document.querySelector(".slash-menu");
+    menu.scrollTop = 30;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return { open: !menu.hidden, top: menu.scrollTop };
+  });
+  check("and its own list can be scrolled", list.open && list.top === 30, JSON.stringify(list));
+  await page.keyboard.type("date");
   await page.keyboard.press("Enter");
   await page.waitForSelector(".schedule-popover");
   await page.keyboard.press("Escape");
