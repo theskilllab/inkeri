@@ -119,7 +119,7 @@ test("pairing brings each device's pages to the other", async () => {
   assert.deepEqual(Object.keys(await contents(a.store)).sort(), ["Plans", "Recipes"]);
   assert.equal((await contents(b.store)).Plans, "#+TITLE: Plans\n\n* TODO Ship\n");
   await until(() => a.space.info.devices === 1 && b.space.info.devices === 1, "each to know the other");
-  assert.ok(a.state.changes > 0 && b.state.changes > 0, "the app is told its pages changed");
+  await until(() => a.state.changes > 0 && b.state.changes > 0, "the app to be told its pages changed");
 });
 
 test("pages made, saved and renamed after pairing travel without sharing each", async () => {

@@ -241,53 +241,57 @@ export class SpaceSync {
       // A page that could not be removed is at least not put back.
       const handled = new Set<string>(this.gone);
       let waiting = false;
-      for (const entry of listed) {
-        if (entry.page && byId.has(entry.page)) {
-          // The note has its page. Bring the store up to date unless the
-          // page is open, where the editor does that.
-          handled.add(entry.page);
-          this.bound.add(entry.page);
-          if (!this.hooks.isOpen(entry.page)) changed = (await this.pull(entry.page)) || changed;
-          continue;
-        }
-        const sameDay = entry.kind === "journal" && entry.date ? journals.get(entry.date) : undefined;
-        if (sameDay) {
-          // This device has that day too: the hub puts the two together.
-          handled.add(sameDay.noteId);
-          changed = (await this.add(sameDay.noteId, "journal", entry.date)) || changed;
-          continue;
-        }
-        const arrived = await this.ask({ op: "space-text", doc: entry.doc });
-        if (!arrived.ready) {
-          waiting = true;
-          continue;
-        }
-        const text = String(arrived.text ?? "");
-        const journal = entry.kind === "journal" ? entry.date : null;
-        const created = journal
-          ? await this.pages.createJournal(journal, text)
-          : await this.pages.createPage(text);
-        if (journal && created.source !== text) {
-          // The day was begun here since the pages were listed.
+      try {
+        for (const entry of listed) {
+          if (entry.page && byId.has(entry.page)) {
+            // The note has its page. Bring the store up to date unless the
+            // page is open, where the editor does that.
+            handled.add(entry.page);
+            this.bound.add(entry.page);
+            if (!this.hooks.isOpen(entry.page)) changed = (await this.pull(entry.page)) || changed;
+            continue;
+          }
+          const sameDay = entry.kind === "journal" && entry.date ? journals.get(entry.date) : undefined;
+          if (sameDay) {
+            // This device has that day too: the hub puts the two together.
+            handled.add(sameDay.noteId);
+            changed = (await this.add(sameDay.noteId, "journal", entry.date)) || changed;
+            continue;
+          }
+          const arrived = await this.ask({ op: "space-text", doc: entry.doc });
+          if (!arrived.ready) {
+            waiting = true;
+            continue;
+          }
+          const text = String(arrived.text ?? "");
+          const journal = entry.kind === "journal" ? entry.date : null;
+          const created = journal
+            ? await this.pages.createJournal(journal, text)
+            : await this.pages.createPage(text);
+          changed = true;
+          if (journal && created.source !== text) {
+            // The day was begun here since the pages were listed.
+            handled.add(created.noteId);
+            await this.add(created.noteId, "journal", journal);
+            continue;
+          }
+          const adopted = await this.ask({ op: "space-adopt", page: created.noteId, doc: entry.doc });
           handled.add(created.noteId);
-          changed = (await this.add(created.noteId, "journal", journal)) || changed;
-          continue;
+          this.bound.add(created.noteId);
+          await this.store(created.noteId, text, String(adopted.text ?? ""), String(adopted.version));
         }
-        const adopted = await this.ask({ op: "space-adopt", page: created.noteId, doc: entry.doc });
-        handled.add(created.noteId);
-        this.bound.add(created.noteId);
-        await this.store(created.noteId, text, String(adopted.text ?? ""), String(adopted.version));
-        changed = true;
-      }
-      for (const row of rows) {
-        if (handled.has(row.noteId)) continue;
-        try {
-          changed = (await this.add(row.noteId, row.kind, row.journalDate)) || changed;
-        } catch {
-          // One page the hub refuses must not hold back the rest.
+        for (const row of rows) {
+          if (handled.has(row.noteId)) continue;
+          try {
+            changed = (await this.add(row.noteId, row.kind, row.journalDate)) || changed;
+          } catch {
+            // One page the hub refuses must not hold back the rest.
+          }
         }
+      } finally {
+        // Also when the hub went away halfway: what arrived is in the store.
+        if (changed) this.hooks.onPagesChanged();
       }
-      if (changed) this.hooks.onPagesChanged();
       if (waiting) this.reconcileSoon(RETRY_MS);
     });
   }
