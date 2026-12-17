@@ -102,6 +102,7 @@
 //! page under `gone`.
 
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -112,6 +113,7 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, watch};
 
 use crate::blind::{Client, Keys};
+use crate::nearby;
 use crate::net::{Handle, Node, PeerError, Reach};
 use crate::note::{Note, NoteError, parse_version, version_text};
 use crate::pair::{self, Door, clean_name};
@@ -142,6 +144,10 @@ const FOLDER_MAX: usize = 1000;
 /// How long after an edit its changes are left with the always-on peers,
 /// so that a burst of typing is one record and not one per key.
 const KEEP_DELAY: Duration = Duration::from_millis(700);
+
+/// How often it is checked whether the day, and with it the name this device
+/// announces, has changed.
+const NEARBY_CHECK: Duration = Duration::from_secs(60);
 
 /// How long the report on syncing waits after each, at least.
 const REPORT_DELAY: Duration = Duration::from_millis(120);
@@ -274,6 +280,10 @@ struct Inner {
     disk: Mutex<()>,
     /// Where new devices ask to be added.
     door: Door,
+    /// Where devices were last seen on this network; see [`nearby`].
+    nearby: Mutex<HashMap<EndpointId, Vec<SocketAddr>>>,
+    /// Woken to look for devices nearby from the start.
+    look_again: tokio::sync::Notify,
     /// This device waiting to be let in somewhere, while that can still be
     /// called off.
     asking: Mutex<Option<tokio::task::AbortHandle>>,
@@ -701,6 +711,28 @@ impl Inner {
             .collect()
     }
 
+    /// Something announced itself on this network; see [`nearby`].
+    fn met(&self, space: &str, day: u64, seen: nearby::Found) {
+        // Clocks differ, and a name is kept until its device makes another.
+        let days = day.saturating_sub(1)..=day + 1;
+        let device = self
+            .own_devices()
+            .iter()
+            .filter_map(|remote| parse_remote(remote))
+            .map(|addr| addr.id)
+            .find(|id| {
+                days.clone()
+                    .any(|day| nearby::name(space, &id.to_string(), day) == seen.name)
+            });
+        if let Some(id) = device {
+            let addresses = seen.addresses;
+            let before = lock(&self.nearby).insert(id, addresses.clone());
+            if before != Some(addresses) {
+                self.relink.notify_one();
+            }
+        }
+    }
+
     /// How syncing is going; see the module documentation.
     fn sync(&self) -> Value {
         let own = self.linked_devices();
@@ -1015,6 +1047,56 @@ async fn report(inner: Arc<Inner>) {
     }
 }
 
+/// Announces this device to this person's others on the same network, and
+/// notes where those are, while it is paired and not offline.
+async fn look_nearby(inner: Arc<Inner>) {
+    let mut news = inner.node.news();
+    // What was announced, so that it is done again when it changes: on
+    // another day, in another space, or not at all.
+    let wanted = |inner: &Inner| {
+        let space = inner.state().space.as_ref().map(|space| space.id.clone());
+        let online = !*inner.node.paused().borrow();
+        space
+            .filter(|_| online)
+            .map(|space| (space, nearby::day(now())))
+    };
+    loop {
+        news.borrow_and_update();
+        let current = wanted(&inner);
+        let port = inner
+            .node
+            .endpoint()
+            .bound_sockets()
+            .iter()
+            .find(|address| address.is_ipv4())
+            .map(SocketAddr::port);
+        let (Some((space, day)), Some(port)) = (current.clone(), port) else {
+            if news.changed().await.is_err() {
+                return;
+            }
+            continue;
+        };
+        let me = nearby::name(&space, &inner.node.id().to_string(), day);
+        let (found, mut seen) = tokio::sync::mpsc::channel(16);
+        let running = nearby::start(&me, port, found);
+        while running.is_ok() && wanted(&inner) == current {
+            tokio::select! {
+                device = seen.recv() => match device {
+                    Some(device) => inner.met(&space, day, device),
+                    None => break,
+                },
+                changed = news.changed() => if changed.is_err() { return },
+                () = inner.look_again.notified() => break,
+                // The day changes without anything else happening.
+                () = tokio::time::sleep(NEARBY_CHECK) => {}
+            }
+        }
+        drop(running);
+        // Also when the system will not do it: the person may allow it later.
+        tokio::time::sleep(RETRY).await;
+    }
+}
+
 /// Keeps every synced note linked to the devices it should sync with.
 async fn reconnect(inner: Arc<Inner>) {
     let mut ticker = tokio::time::interval(RETRY);
@@ -1085,7 +1167,10 @@ async fn reconnect(inner: Arc<Inner>) {
                 tasks.push(task.abort_handle());
             }
         }
-        for (id, (addr, docs)) in wanted {
+        for (id, (mut addr, docs)) in wanted {
+            for address in lock(&inner.nearby).get(&id).into_iter().flatten() {
+                addr = addr.with_ip_addr(*address);
+            }
             let missing: Vec<String> = docs
                 .into_iter()
                 .filter(|doc| {
@@ -1273,6 +1358,8 @@ impl Hub {
             keeping: Mutex::default(),
             disk: Mutex::default(),
             door,
+            nearby: Mutex::default(),
+            look_again: tokio::sync::Notify::new(),
             asking: Mutex::default(),
         });
         if let Some(space) = space {
@@ -1296,6 +1383,13 @@ impl Hub {
             tasks.extend(running.iter().map(tokio::task::JoinHandle::abort_handle));
         }
         Ok(Self { inner })
+    }
+
+    /// Finds this person's devices on the same network as well, also when
+    /// there is no internet; see [`nearby`].
+    pub fn look_nearby(&self) {
+        let task = tokio::spawn(look_nearby(self.inner.clone()));
+        lock(&self.inner.tasks).push(task.abort_handle());
     }
 
     /// This device's public key.
@@ -2001,6 +2095,7 @@ impl Hub {
     /// suspended app returns, so that it looks for the devices again at once.
     pub async fn network_changed(&self) {
         self.inner.node.endpoint().network_change().await;
+        self.inner.look_again.notify_one();
     }
 
     /// Stores everything and closes the endpoint.
@@ -2596,6 +2691,32 @@ mod tests {
         );
         assert_eq!(ask(&a, set("")).await["sync"]["relay"]["own"], Value::Null);
         a.shutdown().await;
+    }
+
+    /// `cargo test -p inkeri-p2p nearby -- --ignored`
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs multicast"]
+    async fn devices_that_both_moved_find_each_other_nearby() {
+        let (at_a, at_b) = (scratch("a"), scratch("b"));
+        let a = Hub::start(&at_a, Reach::Direct).await.unwrap();
+        let b = Hub::start(&at_b, Reach::Direct).await.unwrap();
+        ask(&a, json!({ "op": "space-start" })).await;
+        pair(&a, &b).await;
+        sync_is(&a, "synced", synced).await;
+        // Without a relay, neither knows the other's new port after this.
+        a.shutdown().await;
+        b.shutdown().await;
+        let a = Hub::start(&at_a, Reach::Direct).await.unwrap();
+        let b = Hub::start(&at_b, Reach::Direct).await.unwrap();
+        tokio::time::sleep(RETRY * 2).await;
+        let apart = ask(&a, json!({ "op": "space" })).await;
+        assert_eq!(apart["sync"]["reach"], 0);
+        a.look_nearby();
+        b.look_nearby();
+        sync_is(&a, "found", synced).await;
+        sync_is(&b, "found", synced).await;
+        a.shutdown().await;
+        b.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -33,8 +33,19 @@ and devices). It has to run [`iroh-relay`](https://github.com/n0-computer/iroh),
 and each device is set on its own. Devices still look each other up by key in
 n0's address service.
 
-**Work offline** closes every connection, refuses new ones and leaves the relays,
-until you go online again, also over a restart.
+### On the same network
+
+Paired devices also find each other with multicast DNS (Bonjour), so they sync
+with no internet at all (`nearby.rs`). Pairing itself still needs it.
+
+Everyone on a network can read such an announcement. It therefore carries only a
+name made from the pairing secret, the device and the day: your own devices know
+whose it is, and nobody else can, or can tell that tomorrow's is the same device.
+It does show that something there runs Inkeri, and at which address; a Mac,
+iPhone or iPad adds its own network name, which it announces anyway.
+
+**Work offline** closes every connection, refuses new ones and leaves the relays
+and stops announcing, until you go online again, also over a restart.
 
 ## What "Synced" means
 

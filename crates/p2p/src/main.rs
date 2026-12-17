@@ -105,6 +105,7 @@ async fn serve(arguments: &[String]) -> Result<(), Failure> {
     // The port first: it is taken while another copy is using the folder.
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", options.port)).await?;
     let hub = Hub::start_on(&options.data, options.reach, options.udp_port).await?;
+    hub.look_nearby();
     println!("this device: {}", hub.id());
     println!("synced pages are kept in {}", options.data.display());
     println!("ready for the app on ws://127.0.0.1:{}", options.port);

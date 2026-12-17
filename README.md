@@ -81,9 +81,8 @@ merge edits with [Automerge](https://automerge.org).
 
 By default a device is found through the public relays run by n0, the makers of
 iroh. They pass on encrypted traffic when two devices can't connect directly.
-`serve --lan` uses no relay and works on the local network only; there, a
-restarted service gets a new address unless you fix one with `--udp-port`, so
-paired devices that both restart have to be paired again.
+Devices on the same network also find each other without the internet.
+`serve --lan` uses no relay and works on the local network only.
 
 ### Host an always-on peer
 
