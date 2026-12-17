@@ -43,7 +43,7 @@
 //! | `bind`        | `page`, `doc`                               | as `open`; a note that had a page moves |
 //! | `edit`        | `page`, `base`, `start`, `delete`, `insert` | `own`, `version`, `text` when merged    |
 //! | `stop`        | `page`                                      |                                         |
-//! | `space`       |                                             | `paired`, and when paired: `name`, `devices`, `others`, `linked`, `peers`, `peers_linked`, `pages` |
+//! | `space`       |                                             | `paired`, and when paired: `name`, `devices`, `others`, `linked`, `peers`, `peers_linked`, `pages`, `folders` |
 //! | `space-start` |                                             | as `space`; makes the space if needed   |
 //! | `space-name`  | `name`                                      | as `space`; names this device           |
 //! | `pair-offer`  | `name`                                      | `code`, `seconds`; makes the space if needed |
@@ -56,6 +56,7 @@
 //! | `space-text`  | `doc`                                       | `text`                                  |
 //! | `space-put`   | `page`, `base`, `source`                    | as `edit`                               |
 //! | `space-remove`| `page`                                      | deletes the page on every paired device |
+//! | `space-folders`| `set`                                    | as `space`; `set` has folders, each `true`, or `false` for a deleted one |
 //! | `space-forget`| `pages`                                     | the app removed pages reported as `gone`|
 //! | `space-peer-add` | `code`                                   | as `space`; starts using an always-on peer |
 //! | `space-peer-remove` | `device`                              | as `space`; stops using it on every device |
@@ -67,6 +68,10 @@
 //! another device already wrote, the two texts are combined. `space-adopt`
 //! gives a page to a note that arrived from another device. `space-put`
 //! records a change the app made to a page outside the editor.
+//!
+//! A page says itself which folder it is in. `folders` are the ones that were
+//! made by hand, which exist without a page: `true` for each, or `false` for
+//! one that was deleted, so that a device that was away does not bring it back.
 //!
 //! # Events
 //!
@@ -119,6 +124,10 @@ const PAGE_ENTRY: &str = "page:";
 const DEVICE_ENTRY: &str = "device:";
 const PEER_ENTRY: &str = "peer:";
 const NAME_ENTRY: &str = "name:";
+const FOLDER_ENTRY: &str = "folder:";
+
+/// The longest path of a folder the list takes, in bytes.
+const FOLDER_MAX: usize = 1000;
 
 /// How long after an edit its changes are left with the always-on peers,
 /// so that a burst of typing is one record and not one per key.
@@ -329,6 +338,15 @@ fn parse_remote(remote: &str) -> Option<EndpointAddr> {
 fn random_name() -> String {
     // The actor id type is a handy source of a random hex name.
     automerge::ActorId::random().to_hex_string()
+}
+
+/// Whether `path` can be a folder: names with `/` between them.
+fn plain_folder(path: &str) -> bool {
+    path.len() <= FOLDER_MAX
+        && path
+            .split('/')
+            .all(|name| !name.is_empty() && name.trim() == name)
+        && !path.chars().any(char::is_control)
 }
 
 fn failure(error: impl std::fmt::Display) -> Value {
@@ -550,6 +568,20 @@ impl Inner {
             .collect()
     }
 
+    /// The folders on the list by path, and whether each is still there.
+    fn folders(&self) -> serde_json::Map<String, Value> {
+        let Some((_, list)) = self.list() else {
+            return serde_json::Map::new();
+        };
+        list.entries()
+            .into_iter()
+            .filter_map(|(key, kept)| {
+                let path = key.strip_prefix(FOLDER_ENTRY)?;
+                plain_folder(path).then(|| (path.to_owned(), Value::Bool(!kept.is_empty())))
+            })
+            .collect()
+    }
+
     /// Writes what this device is called onto the list.
     fn call_self(&self, name: &str) -> Result<(), PeerError> {
         if let Some((_, list)) = self.list() {
@@ -737,6 +769,7 @@ impl Inner {
             "peers": self.own_peers().len(),
             "peers_linked": lock(&self.keeping).values().filter(|linked| **linked).count(),
             "pages": pages,
+            "folders": self.folders(),
             "gone": space.gone,
         })
     }
@@ -1340,6 +1373,32 @@ impl Hub {
                 inner.discard(&binding.doc);
                 inner.store_pages().map_err(failure)?;
                 Ok(json!({ "ok": true }))
+            }
+            "space-folders" => {
+                let (_, list) = inner
+                    .list()
+                    .ok_or_else(|| failure("this device is not paired"))?;
+                let set = request
+                    .get("set")
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| failure("missing field: set"))?;
+                if !set.iter().all(|(path, _)| plain_folder(path)) {
+                    return Err(failure("that cannot be the name of a folder"));
+                }
+                let known = inner.folders();
+                for (path, kept) in set {
+                    if known.get(path) == Some(kept) {
+                        continue;
+                    }
+                    let value = if kept.as_bool() == Some(true) {
+                        "1"
+                    } else {
+                        ""
+                    };
+                    list.put_entry(&format!("{FOLDER_ENTRY}{path}"), value)
+                        .map_err(failure)?;
+                }
+                Ok(inner.summary())
             }
             "space-forget" => {
                 // The app removed these pages; stop reporting them.
@@ -2170,6 +2229,52 @@ mod tests {
 
         let summary = ask(&a, json!({ "op": "space" })).await;
         assert_eq!(summary["devices"], 1);
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn folders_made_by_hand_are_on_every_device_until_deleted() {
+        let a = Hub::start(scratch("a"), Reach::Direct).await.unwrap();
+        let b = Hub::start(scratch("b"), Reach::Direct).await.unwrap();
+        let alone = json!({ "op": "space-folders", "set": { "Work": true } });
+        assert_eq!(a.handle(&alone).await["ok"], false);
+        ask(&a, json!({ "op": "space-start" })).await;
+        let made = ask(
+            &a,
+            json!({ "op": "space-folders", "set": { "Work": true, "Work/Old plans": true } }),
+        )
+        .await;
+        assert_eq!(
+            made["folders"],
+            json!({ "Work": true, "Work/Old plans": true })
+        );
+        pair(&a, &b).await;
+        let shows = async |hub: &Hub, expected: Value| {
+            for _ in 0..500 {
+                if ask(hub, json!({ "op": "space" })).await["folders"] == expected {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("the folders never were {expected}");
+        };
+        shows(&b, json!({ "Work": true, "Work/Old plans": true })).await;
+
+        // Deleted on one, and known to have been on the other.
+        ask(
+            &b,
+            json!({ "op": "space-folders", "set": { "Work/Old plans": false } }),
+        )
+        .await;
+        shows(&a, json!({ "Work": true, "Work/Old plans": false })).await;
+
+        for bad in ["", "/Work", "Work//Plans", " Work", "Wo\nrk"] {
+            let answer = a
+                .handle(&json!({ "op": "space-folders", "set": { bad: true } }))
+                .await;
+            assert_eq!(answer["ok"], false, "{bad:?}");
+        }
         a.shutdown().await;
         b.shutdown().await;
     }

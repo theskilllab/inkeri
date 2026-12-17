@@ -368,6 +368,10 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
   margin-left: auto;
 }
 
+.section-header > .icon-button + .icon-button {
+  margin-left: 0;
+}
+
 .section-count:not(:empty) {
   margin-left: 6px;
   padding: 1px 7px;
@@ -446,6 +450,11 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
   }
 }
 
+/* Inside the row: the list cuts off what is above its first. */
+.tree-row:focus-visible {
+  outline-offset: -2px;
+}
+
 .tree-row .ico {
   width: 16px;
   height: 16px;
@@ -489,6 +498,45 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
 
 .page-row-wrap {
   position: relative;
+}
+
+/* The number makes room for the button in the same place. */
+@media (any-hover: hover) {
+  .folder-row-wrap:hover .folder-count {
+    visibility: hidden;
+  }
+}
+
+.folder-row-wrap:focus-within .folder-count {
+  visibility: hidden;
+}
+
+.folder-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--accent);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.folder-input[aria-invalid="true"] {
+  border-color: var(--late);
+}
+
+.folder-error {
+  margin: 2px var(--s2) var(--s2) 40px;
+  color: var(--late);
+  font-size: var(--fs-small);
+}
+
+.folder-empty {
+  margin: 0;
+  padding: var(--s1) var(--s2) var(--s1) calc(30px + var(--level, 0) * 14px);
+  color: var(--muted);
+  font-size: var(--fs-small);
 }
 
 .page-row[aria-current="page"] {
@@ -3212,6 +3260,19 @@ dialog.prompt-dialog {
 
   .page-row {
     padding-right: 44px;
+  }
+
+  /* Both are there at all times. */
+  .folder-row-wrap .folder-row {
+    padding-right: 44px;
+  }
+
+  .folder-row-wrap:is(:hover, :focus-within) .folder-count {
+    visibility: visible;
+  }
+
+  .folder-input {
+    height: 40px;
   }
 }
 

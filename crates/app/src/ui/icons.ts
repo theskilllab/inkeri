@@ -53,6 +53,10 @@ const PATHS = {
     '<path d="M5 9h14M5 15h14M10 4 8 20M16 4l-2 16"/>',
   folder:
     '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  folderplus:
+    '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10.5v5M9.5 13h5"/>',
+  pencil:
+    '<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-3-3L5 17z"/>',
   tree:
     '<path d="M4 5h6M8 12h12M8 18h12M6 5v13M6 12h2M6 18h2"/>',
   net:

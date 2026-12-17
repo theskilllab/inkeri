@@ -80,6 +80,68 @@ async function focusEnd() {
   await page.waitForTimeout(80);
 }
 
+/** Folders made, renamed and deleted in the page list itself. */
+async function folders() {
+  const own = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await own.newPage();
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await page.goto(`${base}/index.html`);
+  await page.waitForSelector("#editor .odoc");
+  await page.setInputFiles("#page-import-file", { name: "t.org", mimeType: "text/plain", buffer: Buffer.from("#+TITLE: Tools\n#+FOLDER: Garden\n\nRake.\n") });
+  await page.waitForFunction(() => document.querySelector("#breadcrumb").innerText === "Garden / Tools");
+  await page.waitForFunction(() => document.querySelector("#status").dataset.state === "saved");
+  const folder = (name) => page.locator("#pages-list .folder-row", { hasText: name });
+  const folderMenu = async (name, action) => {
+    const row = page.locator("#pages-list .folder-row-wrap", { hasText: name });
+    await row.hover();
+    await row.locator(".page-menu").click();
+    await page.locator(".menu-item", { hasText: action }).click();
+  };
+  const field = page.locator("#pages-list .folder-input");
+  await folderMenu("Garden", "New folder here");
+  await page.keyboard.type("Spring");
+  await page.keyboard.press("Enter");
+  await folder("Spring").waitFor();
+  await folderMenu("Garden", "New folder here");
+  await page.keyboard.type("spring");
+  await page.keyboard.press("Enter");
+  check("a name that is taken is refused", (await page.locator(".folder-error").innerText()).includes("already exists") && (await field.evaluate((node) => node === document.activeElement)));
+  await field.fill("Autumn");
+  await page.keyboard.press("Enter");
+  await folder("Autumn").waitFor();
+  check("a folder can be made in a folder", (await page.locator(".folder-empty").first().innerText()) === "Empty folder" && (await folder("Autumn").getAttribute("data-folder")) === "Garden/Autumn");
+  check("and has the focus", await folder("Autumn").evaluate((node) => node === document.activeElement));
+  await page.click("#new-folder");
+  await page.keyboard.press("Escape");
+  check("Escape makes none", (await field.count()) === 0 && (await page.locator("#pages-list .folder-row").count()) === 3);
+  await folderMenu("Garden", "Rename");
+  await field.fill("Yard");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#breadcrumb").innerText === "Yard / Tools");
+  check("renaming takes pages and folders along", (await folder("Autumn").getAttribute("data-folder")) === "Yard/Autumn" && (await folder("Garden").count()) === 0);
+  await folderMenu("Yard", "Delete folder");
+  check("deleting one says what becomes of its pages", (await page.locator(".dialog-body").innerText()).startsWith("1 page inside will move to the top level. No pages are deleted."), await page.locator(".dialog-body").innerText());
+  await page.locator(".dialog button", { hasText: "Delete folder" }).click();
+  await page.waitForFunction(() => document.querySelector("#breadcrumb").innerText === "Tools");
+  check("they move up", (await folder("Autumn").getAttribute("data-folder")) === "Autumn" && (await folder("Yard").count()) === 0);
+  for (const name of ["Autumn", "Spring"]) {
+    await folderMenu(name, "Delete folder");
+    await page.locator(".dialog button", { hasText: "Delete folder" }).click();
+    await folder(name).waitFor({ state: "detached" });
+  }
+  check("an empty folder goes too", (await page.locator("#pages-list .page-title").allInnerTexts()).join() === "Tools");
+  await page.click("#new-folder");
+  await page.keyboard.type("Later");
+  await page.locator("#breadcrumb").click();
+  await folder("Later").waitFor();
+  check("leaving the field makes the folder", true);
+  await page.reload();
+  await page.waitForSelector("#editor .odoc");
+  await folder("Later").waitFor();
+  check("an empty folder stays after a restart", true);
+  await own.close();
+}
+
 /** An iPad held upright: the sidebar comes over the note. */
 async function tablet() {
   const upright = await browser.newContext({ viewport: { width: 820, height: 1100 }, hasTouch: true });
@@ -656,6 +718,7 @@ try {
   if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT });
 
   await themes(page);
+  await folders();
   await tablet();
   await phone();
 

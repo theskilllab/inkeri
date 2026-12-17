@@ -26,6 +26,8 @@ export interface UiState {
   selectedFolder: string | null;
   openFolders: string[];
   openFoldersInitialised: boolean;
+  /** Folders made by hand: they exist without a page in them. */
+  folders: string[];
   pageHistory: string[];
   historyIndex: number;
 }
@@ -45,6 +47,7 @@ interface RawUiState {
   selectedFolder?: string | null;
   openFolders?: string[];
   openFoldersInitialised?: boolean;
+  folders?: string[];
   pageHistory?: string[];
   historyIndex?: number;
 }
@@ -72,6 +75,7 @@ export function defaultUiState(): UiState {
     selectedFolder: null,
     openFolders: [],
     openFoldersInitialised: false,
+    folders: [],
     pageHistory: [],
     historyIndex: -1,
   };
@@ -113,6 +117,9 @@ function normalise(raw: RawUiState): UiState {
       ? raw.openFolders.filter((folder): folder is string => typeof folder === "string")
       : [],
     openFoldersInitialised: raw.openFoldersInitialised ?? false,
+    folders: Array.isArray(raw.folders)
+      ? raw.folders.filter((folder): folder is string => typeof folder === "string")
+      : [],
     pageHistory: Array.isArray(raw.pageHistory)
       ? raw.pageHistory.filter((pageId): pageId is string => typeof pageId === "string")
       : [],

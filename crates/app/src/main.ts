@@ -27,7 +27,8 @@ import { renderFileMap, setActiveHeadingRow } from "./ui/file-map";
 import { fillIcons, type IconName } from "./ui/icons";
 import { openMenu } from "./ui/menu";
 import { loadNetwork, renderNetwork } from "./ui/network";
-import { folderPath, folderPaths, renderPageTree } from "./ui/page-tree";
+import { allFolders, changedFolders, folderPath, isWithin, joinPath, movedPath, nameOf, nameProblem, parentOf } from "./folders";
+import { renderPageTree, type Naming } from "./ui/page-tree";
 import { openPalette, type PaletteCommand } from "./ui/palette";
 import { promptDialog } from "./ui/prompt";
 import { attachSelectionBar, type SelectionAction } from "./ui/selection-bar";
@@ -163,6 +164,8 @@ let phoneTab: PhoneTab = "journal";
 let reading = true;
 /** The sidebar is open over the note; see `sidebarFloats`. */
 let sidebarOver = false;
+/** A folder in the page list that is being given a name. */
+let naming: Naming | null = null;
 let settings: SettingsController;
 let agenda: AgendaController;
 let activeHeading: number | null = null;
@@ -721,7 +724,7 @@ async function movePage(noteId: string): Promise<void> {
         label: "Folder",
         value: folderPath(row.folder),
         placeholder: "Work/Plans, or empty for none",
-        suggestions: folderPaths(pageRows),
+        suggestions: folders(),
         optional: true,
       },
     ],
@@ -729,14 +732,8 @@ async function movePage(noteId: string): Promise<void> {
   );
   if (!answer) return;
   try {
-    if (noteId === activePageId) {
-      if (paneWriter !== null) flushPaneSync();
-      if (!(await saveCurrentPage())) return;
-    }
-    const before = await pagesClient.openPage(noteId);
-    if (!before) return;
     const folder = folderPath(answer.folder);
-    showStored(await pagesClient.savePage(noteId, setPageFolder(before.source, folder)));
+    if (!(await putInFolder(noteId, folder))) return;
     selectFolder(folder);
     await refreshPages();
   } catch (error) {
@@ -744,10 +741,138 @@ async function movePage(noteId: string): Promise<void> {
   }
 }
 
+/** Writes the folder into the page. False when the page could not be saved. */
+async function putInFolder(noteId: string, folder: string): Promise<boolean> {
+  if (noteId === activePageId) {
+    if (paneWriter !== null) flushPaneSync();
+    if (!(await saveCurrentPage())) return false;
+  }
+  const before = await pagesClient.openPage(noteId);
+  if (!before) return false;
+  showStored(await pagesClient.savePage(noteId, setPageFolder(before.source, folder)));
+  return true;
+}
+
+function folders(): string[] {
+  return allFolders(
+    pageRows.filter((page) => page.kind === "page"),
+    ui.folders,
+  );
+}
+
 /** Where a new page goes: the selected folder, as long as it exists. */
 function newPageFolder(): string {
   const folder = ui.selectedFolder ?? "";
-  return folderPaths(pageRows).includes(folder) ? folder : "";
+  return folders().includes(folder) ? folder : "";
+}
+
+/** Shows a field in the page list for the name of a folder. */
+function nameFolder(parent: string, path: string | null = null): void {
+  naming = { parent, path, value: path ? nameOf(path) : "", error: null };
+  if (settingsOpen) closeSettings();
+  if (isPhone()) showPhoneTab("pages");
+  else if (sidebarFloats()) floatSidebar(true);
+  else ui.sidebarVisible = true;
+  ui.sections.pages = true;
+  ui.collapsed.pages = false;
+  if (parent) selectFolder(parent);
+  applySectionState();
+  applyLayout();
+  renderPages();
+  focusFolderName();
+}
+
+function focusFolderName(): void {
+  const input = pagesList.querySelector<HTMLInputElement>(".folder-input");
+  input?.focus();
+  input?.select();
+  input?.scrollIntoView({ block: "nearest" });
+}
+
+function focusFolder(path: string): void {
+  pagesList.querySelector<HTMLElement>(`[data-folder="${CSS.escape(path)}"]`)?.focus();
+}
+
+async function finishNaming(refocus: boolean): Promise<void> {
+  const asked = naming;
+  if (!asked) return;
+  const name = asked.value.trim().replace(/\s+/g, " ");
+  const path = joinPath(asked.parent, name);
+  if (path !== asked.path) {
+    asked.error = nameProblem(name, asked.parent, folders(), asked.path ?? undefined);
+    if (asked.error) {
+      renderPages();
+      if (refocus) focusFolderName();
+      return;
+    }
+  }
+  naming = null;
+  if (asked.path === null) {
+    ui.folders = [...ui.folders, path];
+    selectFolder(path);
+    void persistUi();
+    void space?.setFolders({ [path]: true });
+  } else if (path !== asked.path) {
+    await changeFolder(asked.path, path);
+  }
+  renderPages();
+  if (refocus) focusFolder(path);
+}
+
+/** Renames a folder, or deletes it when `to` is null: its pages move up. */
+async function changeFolder(from: string, to: string | null): Promise<void> {
+  const target = to ?? parentOf(from);
+  const moving = pageRows.filter((page) => page.kind === "page" && isWithin(folderPath(page.folder), from));
+  let failed = 0;
+  for (const page of moving) {
+    try {
+      if (!(await putInFolder(page.noteId, movedPath(folderPath(page.folder), from, target) ?? ""))) failed += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  const { made, set } = changedFolders(ui.folders, from, to);
+  ui.folders = made;
+  ui.openFolders = [...new Set(ui.openFolders.map((path) => movedPath(path, from, target) ?? path))].filter(Boolean);
+  ui.selectedFolder = movedPath(ui.selectedFolder ?? "", from, target) ?? ui.selectedFolder;
+  void persistUi();
+  void space?.setFolders(set);
+  await refreshPages();
+  if (failed > 0) {
+    showToast(`${failed} of ${moving.length} pages could not be moved and are still in “${nameOf(from)}”.`, { kind: "error" });
+  }
+}
+
+async function deleteFolder(path: string): Promise<void> {
+  const inside = pageRows.filter((page) => page.kind === "page" && isWithin(folderPath(page.folder), path)).length;
+  const parent = parentOf(path);
+  const place = parent ? `“${nameOf(parent)}”` : "the top level";
+  const confirmed = await confirmDialog(
+    `Delete “${nameOf(path)}”?`,
+    inside === 0
+      ? "There are no pages in this folder."
+      : `${inside} ${inside === 1 ? "page" : "pages"} inside will move to ${place}. No pages are deleted.`,
+    "Delete folder",
+  );
+  if (confirmed) await changeFolder(path, null);
+}
+
+function openFolderMenu(path: string, anchor: HTMLElement): void {
+  openMenu(anchor, `Actions for the folder ${nameOf(path)}`, [
+    {
+      label: "New page here",
+      icon: "plus",
+      run: () => {
+        selectFolder(path);
+        if (settingsOpen) closeSettings();
+        if (agendaOpen) closeAgendaView();
+        void createPage();
+      },
+    },
+    { label: "New folder here", icon: "folderplus", run: () => nameFolder(path) },
+    { label: "Rename", icon: "pencil", run: () => nameFolder(parentOf(path), path) },
+    { label: "Delete folder", icon: "trash", danger: true, run: () => void deleteFolder(path) },
+  ]);
 }
 
 /** Selects a folder and unfolds it and everything above it. */
@@ -1036,6 +1161,12 @@ function useLiveLink(link: LiveLink): void {
       renderLive();
     },
     journalSeed: journalTemplate,
+    folders: () => ui.folders,
+    onFolders: (paths) => {
+      ui.folders = paths;
+      void persistUi();
+      renderPages();
+    },
   });
   activePages = space.wrap();
 }
@@ -1657,6 +1788,7 @@ function paletteCommands(): PaletteCommand[] {
   };
   return [
     { label: "New page", icon: "plus", run: () => { leaveViews(); void createPage(); } },
+    { label: "New folder", icon: "folderplus", run: () => { leaveViews(); nameFolder(newPageFolder()); } },
     { label: "Today's journal", icon: "book", run: () => { leaveViews(); void openTodayJournal(); } },
     { label: "Agenda", icon: "agenda", run: () => { if (settingsOpen) closeSettings(); openAgendaView(); } },
     { label: "Import a file", icon: "file", run: () => { leaveViews(); void importCurrentNote(); } },
@@ -1779,7 +1911,7 @@ function empty(text: string): HTMLElement {
 
 function renderPages(): void {
   const list = pageRows.filter((page) => page.kind === "page");
-  const paths = folderPaths(list);
+  const paths = folders();
   if (paths.length > 0 && !ui.openFoldersInitialised) {
     ui.openFolders = paths;
     ui.openFoldersInitialised = true;
@@ -1789,11 +1921,25 @@ function renderPages(): void {
   const add = element("new-page");
   add.title = folder ? `New page in ${folder}` : "New page";
   add.setAttribute("aria-label", add.title);
-  if (list.length === 0) {
+  const addFolder = element("new-folder");
+  addFolder.title = folder ? `New folder in ${folder}` : "New folder";
+  addFolder.setAttribute("aria-label", addFolder.title);
+  if (list.length === 0 && paths.length === 0 && !naming) {
     pagesList.replaceChildren(empty("No pages yet. Create one to get started."));
   } else {
     renderPageTree(pagesList, {
       pages: list,
+      folders: ui.folders,
+      naming,
+      onName: (refocus) => void finishNaming(refocus),
+      onNameCancel: () => {
+        const back = naming?.path ?? naming?.parent ?? "";
+        naming = null;
+        renderPages();
+        if (back) focusFolder(back);
+        else element("new-folder").focus();
+      },
+      onFolderMenu: openFolderMenu,
       activePageId: agendaOpen || settingsOpen ? null : activePageId,
       openFolders: ui.openFolders,
       selectedFolder: folder,
@@ -1817,12 +1963,12 @@ function toggleFolder(path: string): void {
   void persistUi();
   renderPages();
   // The rows were drawn anew; the keyboard stays on the folder.
-  pagesList.querySelector<HTMLElement>(`[data-folder="${CSS.escape(path)}"]`)?.focus();
+  focusFolder(path);
 }
 
 function openPageMenu(page: PageSummary, anchor: HTMLElement): void {
   openMenu(anchor, `Actions for ${page.title}`, [
-    { label: "Rename", icon: "italic", run: () => void renamePage(page.noteId) },
+    { label: "Rename", icon: "pencil", run: () => void renamePage(page.noteId) },
     { label: "Move to folder", icon: "folder", run: () => void movePage(page.noteId) },
     { label: "Delete", icon: "trash", danger: true, run: () => void deletePage(page.noteId) },
   ]);
@@ -2181,6 +2327,10 @@ function bindShell(): void {
     });
   }
 
+  element<HTMLButtonElement>("new-folder").addEventListener("click", () => {
+    if (naming) focusFolderName();
+    else nameFolder(newPageFolder());
+  });
   element<HTMLButtonElement>("new-page").addEventListener("click", () => void createPage());
   element("search-button").addEventListener("click", openSearch);
   element<HTMLInputElement>("page-import-file").addEventListener("change", (event) => {

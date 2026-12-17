@@ -112,7 +112,9 @@ and hiding `#+` lines and drawers when "Show properties and keywords" is off.
 
 - **Sidebar** (`src/ui/page-tree.ts`): today, the agenda, and pages in a tree of
   folders. A page's folder is its `#+FOLDER:` line, such as `Work/Clients`;
-  **Move to folder** in the page menu edits that line (`src/folder.ts`).
+  **Move to folder** in the page menu edits that line (`src/folder.ts`). Folders
+  can also be made by hand and then be empty; renaming or deleting one edits the
+  line of every page in it (`src/folders.ts`). No page is deleted with a folder.
 - **On an iPad held upright**, below 1024 px, the sidebar comes over the note and
   goes away when something is opened (`sidebarFloats` in `src/main.ts`).
 - **On a Mac** the window has no title bar of its own: its buttons are over the

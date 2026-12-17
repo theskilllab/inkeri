@@ -56,6 +56,7 @@ Adding a device (`pair.rs`):
 - A journal day's name is made from the pairing secret and the date, so the same
   day written on two devices is one note holding both texts. Journal days cannot
   be shared with other people.
+- Folders made by hand are on the list too, so an empty one is on every device.
 - Deleting a page leaves a deleted entry on the list, so a device that was away
   learns of it.
 

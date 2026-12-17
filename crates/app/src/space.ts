@@ -59,6 +59,10 @@ export interface SpaceHooks {
    * the page itself is removed right after.
    */
   onGone(page: string): Promise<void>;
+  /** The folders that were made by hand here. */
+  folders(): string[];
+  /** Folders were made or deleted on another device; these are left. */
+  onFolders(paths: string[]): void;
   /** The text a journal day starts from, the same on every device. */
   journalSeed(date: string): string;
 }
@@ -284,8 +288,11 @@ export class SpaceSync {
    */
   reconcile(): Promise<void> {
     return this.run(async () => {
-      const listed = this.takeInfo(await this.ask({ op: "space" }));
+      const answer = await this.ask({ op: "space" });
+      const listed = this.takeInfo(answer);
       if (!this.info.paired) return;
+      // Pages matter more: they go on whatever is wrong with a folder.
+      await this.agreeOnFolders(answer).catch(() => undefined);
       let changed = await this.removeGone();
       const rows = await this.pages.listPages();
       const byId = new Map(rows.map((row) => [row.noteId, row]));
@@ -348,6 +355,31 @@ export class SpaceSync {
       }
       if (waiting) this.reconcileSoon(RETRY_MS);
     });
+  }
+
+  /**
+   * Makes the folders here and on the list agree. One the list has never heard
+   * of was made here before pairing, or while the hub was away.
+   */
+  private async agreeOnFolders(answer: LiveResponse): Promise<void> {
+    let listed = (answer.folders as Record<string, boolean> | undefined) ?? {};
+    const here = this.hooks.folders();
+    const fresh = here.filter((path) => !(path in listed));
+    if (fresh.length > 0) {
+      const added = await this.ask({
+        op: "space-folders",
+        set: Object.fromEntries(fresh.map((path) => [path, true])),
+      });
+      listed = (added.folders as Record<string, boolean> | undefined) ?? {};
+    }
+    const agreed = Object.keys(listed).filter((path) => listed[path]).sort();
+    if (JSON.stringify(agreed) !== JSON.stringify([...here].sort())) this.hooks.onFolders(agreed);
+  }
+
+  /** Folders were made (`true`) or deleted here; the hook has them already. */
+  setFolders(set: Record<string, boolean>): Promise<void> {
+    if (!this.info.paired || Object.keys(set).length === 0) return Promise.resolve();
+    return this.run(async () => this.agreeOnFolders(await this.ask({ op: "space-folders", set })));
   }
 
   /** Removes the pages whose notes were deleted on another device. */
