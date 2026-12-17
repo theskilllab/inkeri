@@ -13,7 +13,13 @@ import type { Command, EditorState } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 
 import {
-  addLine,
+  endOfPage,
+  inCheckboxes,
+  leaveBlock,
+  leaveBlockOnEnter,
+  leaveLastBlock,
+  toggleCheckboxes,
+  unwrapEmptyBlock,
   cycleKeyword,
   cycleKeywordAt,
   deleteStamp,
@@ -31,9 +37,11 @@ import { cycleFolds, foldAll, foldPlugin, toggleFold, toggleFoldAt } from "./fol
 import { docNodes } from "./schema";
 import type { DocActions } from "./schema";
 import { moveStamp } from "../dates";
-import { FLUSH, renderNodes, setSource, sourceOf, syncPlugin } from "./sync";
-import type { Bridge, Keywords } from "./sync";
+import { FLUSH, caretPosition, caretPlace, renderNodes, setSource, sourceOf, syncKey, syncPlugin } from "./sync";
+import type { Bridge, Caret, Keywords } from "./sync";
 import { herePlugin, isMetadata, trailPlugin } from "./trail";
+import { showVisitors, visitorsPlugin } from "./visitors";
+import type { RemoteCaret } from "./visitors";
 
 export const DEFAULT_KEYWORDS: Keywords = {
   open: ["TODO", "NEXT", "WAIT"],
@@ -109,11 +117,21 @@ export interface DocEditor {
    * the date is in into a heading.
    */
   insertStamp(stamp: string): (() => void) | null;
-  /** Puts the caret on an empty last line. */
-  addLine(): void;
+  /** Puts the caret where the page ends. */
+  writeAtEnd(): void;
+  /** Turns the selected lines into checkboxes and back; false if they can't. */
+  toggleCheckboxes(): boolean;
+  inCheckboxes(): boolean;
+  /** Starts a code block at the caret, or leaves the one it is in. */
+  toggleBlock(): void;
+  inBlock(): boolean;
   /** Sets or clears one date on the planning line of a heading. */
   setPlanning(position: number, kind: PlanningKind, date: string | null): void;
   focus(where?: "start" | "end"): void;
+  /** Where the caret is in `getText()`, in UTF-16 units. */
+  caretOffset(): number | null;
+  /** Draws other people's carets, each at an offset in `getText()`. */
+  setVisitors(carets: (Omit<RemoteCaret, "position"> & { at: number })[]): void;
   /** Scrolls to the caret if it is out of view. */
   revealCaret(): void;
   /** Moves the caret to the `index`-th heading; returns its element. */
@@ -173,6 +191,13 @@ export function createDocEditor(
   };
   const outbound = (text: string) =>
     crlf ? text.replace(/\n/g, "\r\n") : text;
+
+  const lines = (text: string) => text.split("\n").length - 1;
+  const places = (request: { source: string; offsets?: number[]; carets?: Caret[] }) =>
+    bridge.request({ op: "doc_places", keywords, ...request }) as {
+      offsets: (number | null)[];
+      carets: (Caret | null)[];
+    };
 
   const initial = inbound(source);
   const parsed = bridge.request({
@@ -248,6 +273,7 @@ export function createDocEditor(
         trailPlugin(),
         herePlugin(),
         foldPlugin(),
+        visitorsPlugin(),
       ];
     },
     addKeyboardShortcuts() {
@@ -271,11 +297,16 @@ export function createDocEditor(
           else run(cycleFolds)();
           return true;
         },
-        Enter: run(splitLine),
+        Enter: run((state, dispatch) =>
+          splitLine(state, dispatch) || leaveBlockOnEnter(state, dispatch)),
+        ArrowDown: run(leaveLastBlock),
         Backspace: run((state, dispatch) =>
-          deleteStamp(-1)(state, dispatch) || unwrapAtStart(state, dispatch)),
+          deleteStamp(-1)(state, dispatch) ||
+          unwrapAtStart(state, dispatch) ||
+          unwrapEmptyBlock(state, dispatch)),
         Delete: run(deleteStamp(1)),
-        "Mod-Enter": () => run(cycleKeyword(fileKeywords(), closed))(),
+        "Mod-Enter": () =>
+          run(leaveBlock)() || run(cycleKeyword(fileKeywords(), closed))(),
         "Mod-Shift-s": () => scheduleAtCaret(),
         "Alt-ArrowRight": run(shift(1)),
         "Alt-ArrowLeft": run(shift(-1)),
@@ -356,6 +387,13 @@ export function createDocEditor(
           event.preventDefault();
           options.onOpenLink?.(link.dataset.target ?? "");
           return true;
+        },
+        // On an iPad or iPhone ProseMirror lets the system break the line and
+        // mends it after a while. The system breaks a heading or list item
+        // into two side by side, and the caret is seen to jump there.
+        beforeinput: (view, event) => {
+          if (event.inputType !== "insertParagraph" || view.composing) return false;
+          return enterAtOnce(view, event);
         },
         compositionend: (view) => {
           // Sync was held back while the browser composed text.
@@ -481,6 +519,32 @@ export function createDocEditor(
       }
       live.commands.focus(where);
     },
+    caretOffset: () => {
+      const state = live.state;
+      if (syncKey.getState(state)?.stale) return null;
+      const caret = caretPlace(state.selection.$head);
+      if (!caret) return null;
+      const source = sourceOf(state);
+      const [offset] = places({ source, carets: [caret] }).offsets;
+      return offset == null ? null : offset + (crlf ? lines(source.slice(0, offset)) : 0);
+    },
+    setVisitors: (carets) => {
+      const state = live.state;
+      // What is being composed is not in the text yet.
+      if (carets.length > 0 && syncKey.getState(state)?.stale) return;
+      const source = sourceOf(state);
+      const written = crlf ? outbound(source) : "";
+      const offsets = carets.map(({ at }) => (crlf ? at - lines(written.slice(0, at)) : at));
+      const found = carets.length > 0 ? places({ source, offsets }).carets : [];
+      const tr = showVisitors(
+        state,
+        carets.flatMap(({ at: _, ...caret }, index) => {
+          const place = found[index];
+          return place ? [{ ...caret, position: caretPosition(state.doc, place) }] : [];
+        }),
+      );
+      if (tr) live.view.dispatch(tr);
+    },
     revealCaret: () => live.view.dispatch(live.state.tr.scrollIntoView()),
     focusHeading: (index, atEnd = false) => {
       let position = -1;
@@ -571,12 +635,43 @@ export function createDocEditor(
         live.view.focus();
       };
     },
-    addLine: () => {
-      addLine(live.state, live.view.dispatch);
+    writeAtEnd: () => {
+      endOfPage(live.state, live.view.dispatch);
       live.view.focus();
     },
+    toggleCheckboxes: () => {
+      const done = toggleCheckboxes(live.state, live.view.dispatch);
+      live.view.focus();
+      return done;
+    },
+    inCheckboxes: () => inCheckboxes(live.state),
+    toggleBlock: () => {
+      if (!leaveBlock(live.state, live.view.dispatch)) {
+        setLine({ type: "block", name: "src" }, null)(live.state, live.view.dispatch);
+      }
+      live.view.focus();
+    },
+    inBlock: () => live.state.selection.$head.parent.type.spec.code === true,
     destroy: () => live.destroy(),
   };
+}
+
+/** Runs what Enter does here in the place of what the system would do. */
+function enterAtOnce(view: EditorView, event: InputEvent): boolean {
+  // Only where ProseMirror is waiting; elsewhere it has handled the key.
+  const { input, domObserver } = view as unknown as {
+    input: { lastIOSEnter: number; lastIOSEnterFallbackTimeout: number };
+    domObserver: { flush(): void };
+  };
+  if (!event.cancelable || !input.lastIOSEnter) return false;
+  // A word the keyboard corrected on the way is read first.
+  domObserver.flush();
+  window.clearTimeout(input.lastIOSEnterFallbackTimeout);
+  input.lastIOSEnter = 0;
+  const key = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13 } as KeyboardEventInit);
+  if (!view.someProp("handleKeyDown", (handle) => handle(view, key))) return false;
+  event.preventDefault();
+  return true;
 }
 
 /**

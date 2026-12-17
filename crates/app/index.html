@@ -72,6 +72,7 @@
           <button id="sidebar-toggle" class="icon-button" type="button" data-icon="sidebar" aria-label="Toggle sidebar" title="Toggle sidebar · ⌘\"></button>
           <div id="breadcrumb" class="breadcrumb">Untitled</div>
           <div id="status" class="save-state" role="status">Saved</div>
+          <button id="visitors-button" class="visitors-button" type="button" hidden></button>
           <button id="sync-button" class="sync-button" type="button"></button>
           <div class="pane-switches">
             <button id="toggle-live" class="live-button" type="button" aria-label="Live editing" title="Live editing" data-live="off">
@@ -94,7 +95,9 @@
               <button class="icon-button" type="button" data-format="link" data-icon="link" aria-label="Link" title="Link"></button>
               <span class="format-separator" aria-hidden="true"></span>
               <button class="icon-button" type="button" data-format="status" data-icon="todo" aria-label="Change status" title="Change status · ⌘Enter"></button>
+              <button class="icon-button" type="button" data-format="checkbox" data-icon="checklist" aria-label="Checkbox" title="Checkbox" aria-pressed="false"></button>
               <button class="icon-button" type="button" data-format="schedule" data-icon="cal" aria-label="Schedule" title="Schedule · ⌘⇧S"></button>
+              <button class="icon-button" type="button" data-format="block" data-icon="codeblock" aria-label="Code block" title="Code block" aria-pressed="false"></button>
               <span class="format-separator" aria-hidden="true"></span>
               <button class="icon-button" type="button" data-format="collapse" data-icon="collapse" aria-label="Collapse all" title="Collapse all"></button>
               <button class="icon-button" type="button" data-format="expand" data-icon="expand" aria-label="Expand all" title="Expand all"></button>
@@ -105,7 +108,7 @@
             </div>
             <div id="editor-region" class="editor-region">
               <div id="editor" class="editor"></div>
-              <button id="add-line" class="add-line" type="button">+ Add a line</button>
+              <div id="below-page" class="below-page"></div>
             </div>
           </div>
 

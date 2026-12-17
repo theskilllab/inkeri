@@ -59,6 +59,26 @@ it can read and edit the note, and nothing else is asked. Names of ordinary page
 are random and too long to guess, and are only sent inside codes or to devices
 that already have them.
 
+## Who is on a page
+
+Devices that are connected tell each other which page is open on them, whether
+somebody typed there in the last minute, and where (`here.rs`). It travels on the
+same encrypted connection as the notes, is never stored, and is gone when the
+connection is. A device only hears of pages it syncs itself.
+
+People who joined a page by its code are connected to the one who shared it, so
+that device passes on what it hears, one step and no further. An always-on peer
+that cannot read notes is told nothing: devices that only meet there do not see
+each other.
+
+Your own devices show by the name each was given. Other people see the name in
+Settings → Sync and devices → Your name, or "Someone" while that is empty, and
+never what your devices are called. A journal is not shared, so nobody else sees
+you in it.
+
+A place in the text is told as "before this letter", as Automerge knows each one,
+so it is right even where two devices have not caught up with each other yet.
+
 ## Pairing your own devices
 
 Paired devices hold one list, the *space*: your pages, your devices and your

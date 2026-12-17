@@ -1178,6 +1178,114 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
   font-size: var(--fs-small);
 }
 
+/* Who else is on the page ------------------------------------------------- */
+
+.visitors-button {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 36px;
+  /* Each mark lies over the one before. */
+  padding: 0 var(--s2) 0 calc(var(--s2) + 6px);
+  border: none;
+  border-radius: var(--r);
+  background: transparent;
+  cursor: pointer;
+}
+
+.visitors-button[hidden] {
+  display: none;
+}
+
+.visitors-button[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+@media (any-hover: hover) {
+  .visitors-button:hover {
+    background: var(--hover);
+  }
+}
+
+.visitor-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: var(--visitor);
+  color: #fff;
+  font-family: var(--sans);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.visitor-avatar {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  margin-left: -6px;
+  box-shadow: 0 0 0 2px var(--bg);
+  font-size: 10px;
+}
+
+.visitor-what {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+  color: var(--ink-2);
+}
+
+.visitor-avatar[data-editing="true"] .visitor-what {
+  color: var(--accent);
+}
+
+.centre-bar .visitor-what .ico {
+  width: 9px;
+  height: 9px;
+}
+
+.visitor-more {
+  margin-left: 4px;
+  color: var(--muted);
+  font: 500 0.8571rem var(--mono);
+}
+
+.visitor-big {
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+}
+
+.visitors-panel:focus {
+  outline: none;
+}
+
+.visitor-dots {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+  padding-left: 4px;
+}
+
+.visitor-dot {
+  width: 14px;
+  height: 14px;
+  margin-left: -3px;
+  box-shadow: 0 0 0 2px var(--side);
+  font-size: 9px;
+}
+
+.page-row[aria-current="page"] .visitor-dot {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
 .pane-switches {
   display: flex;
   align-items: center;
@@ -1330,6 +1438,10 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
     min-width: 32px;
   }
 
+  .visitor-avatar:nth-child(n + 3) {
+    display: none;
+  }
+
   /* A sheet from the bottom edge. */
   .sync-panel {
     top: auto;
@@ -1415,33 +1527,11 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
   background: var(--line);
 }
 
-.add-line {
+/* A click in the space under the text goes to its end. */
+.below-page {
   flex: 1 0 auto;
   min-height: 40vh;
-  padding: var(--s6) 52px;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-  font-size: var(--fs-doc);
-  line-height: 1.5;
-  text-align: left;
   cursor: text;
-}
-
-/* The words sit at the top; the space under them works too. */
-.add-line {
-  display: flex;
-  align-items: flex-start;
-}
-
-@media (any-hover: hover) {
-  .add-line:hover {
-    color: var(--accent);
-  }
-}
-
-.add-line:focus-visible {
-  outline-offset: -2px;
 }
 
 /* Buttons, fields, segmented controls ----------------------------------- */
@@ -2396,7 +2486,7 @@ button.ghost:disabled {
   display: none;
 }
 
-.app[data-settings="open"] .pane-switches {
+.app[data-settings="open"] :is(.pane-switches, .visitors-button) {
   display: none;
 }
 
@@ -2599,7 +2689,7 @@ button.ghost:disabled {
   display: none;
 }
 
-.app[data-agenda="open"] .pane-switches {
+.app[data-agenda="open"] :is(.pane-switches, .visitors-button) {
   display: none;
 }
 
@@ -3743,10 +3833,6 @@ html[data-scanning] body > :not(.scan-view) {
 @media (max-width: 767px) {
   :root {
     --fs-title: 1.7143rem;
-  }
-
-  .add-line {
-    padding: var(--s6) 40px;
   }
 }
 

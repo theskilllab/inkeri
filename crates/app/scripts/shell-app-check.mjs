@@ -419,12 +419,19 @@ try {
   check("and shown on request", (await visible('.odoc-meta-line[data-key="FOLDER"]')) && (await visible('.odoc-raw[data-role="drawer"]')));
   await page.click('[data-format="properties"]');
 
+  // Below the text: a click goes to its end, and Enter starts a line.
+  const newLine = async () => {
+    await page.click("#below-page");
+    if (await page.evaluate(() => getSelection().anchorNode?.parentElement?.closest(".odoc > *")?.textContent)) {
+      await page.keyboard.press("Enter");
+    }
+  };
   // Toolbar
   await page.click('[data-format="collapse"]');
   check("collapse all folds every heading", (await page.locator(".odoc-h.is-folded").count()) === 2);
   await page.click('[data-format="expand"]');
   check("expand all unfolds them", (await page.locator(".odoc-h.is-folded").count()) === 0);
-  await page.click("#add-line");
+  await newLine();
   await page.click('[data-format="bold"]');
   check("the toolbar shows the style at the caret", (await page.getAttribute('[data-format="bold"]', "aria-pressed")) === "true");
   await page.keyboard.type("Water");
@@ -438,11 +445,11 @@ try {
   await page.waitForSelector(".slash-menu:not([hidden])");
   await page.keyboard.press("Enter");
   await page.keyboard.type("Buy string");
-  await page.click("#add-line");
+  await newLine();
   await page.keyboard.type("/quote");
   await page.keyboard.press("Enter");
   await page.keyboard.type("As you sow");
-  await page.click("#add-line");
+  await newLine();
   await page.keyboard.type("/nothing like it");
   check("the menu leaves when nothing matches", !(await visible(".slash-menu")));
   await saved();
@@ -452,6 +459,34 @@ try {
   check("bold is written as org", text.includes("*Water* daily. #+\n"), text);
   check("the menu writes a task", text.includes("\n* TODO Buy string\n"), text);
   check("the menu writes a quote", /#\+begin_quote\nAs you sow\n#\+end_quote/i.test(text), text);
+  await page.click("#toggle-source");
+
+  // Checkbox and code block from the toolbar, and inline code of two words
+  const lit = (format) => page.getAttribute(`[data-format="${format}"]`, "aria-pressed");
+  await newLine();
+  await page.click('[data-format="checkbox"]');
+  await page.keyboard.type("Rake ");
+  await page.click('[data-format="code"]');
+  await page.keyboard.type("two words");
+  check("the checkbox and code buttons light up", (await lit("checkbox")) === "true" && (await lit("code")) === "true");
+  await page.click('[data-format="code"]');
+  await newLine();
+  await page.keyboard.press("Enter");
+  await page.click('[data-format="block"]');
+  await page.keyboard.type("sow --all");
+  check("the code block button lights up in one", (await lit("block")) === "true");
+  await page.click('[data-format="block"]');
+  await page.keyboard.type("Under the block");
+  check("and leaves it", (await lit("block")) === "false");
+  await saved();
+  await page.click("#toggle-source");
+  await page.waitForTimeout(300);
+  const blocks = await sourceText();
+  check(
+    "they are written as org",
+    /\n- \[ \] Rake ~two words~\n#\+begin_src\nsow --all\n#\+end_src\nUnder the block\n/i.test(blocks),
+    blocks,
+  );
   await page.click("#toggle-source");
 
   // New lines are as high as others, before and after something is typed
@@ -464,11 +499,11 @@ try {
       caret: line.contains(getSelection().anchorNode),
     };
   });
-  await page.click("#add-line");
+  await newLine();
   const added = await lastLine();
   await page.keyboard.type("typed");
   const typed = await lastLine();
-  check("+ Add a line shows a line to write in", added.caret && added.text === "" && added.hint.includes("Write something"), JSON.stringify(added));
+  check("an empty line says what it is for", added.caret && added.text === "" && added.hint.includes("Write something"), JSON.stringify(added));
   check("a line typed in keeps its full height", typed.text === "typed" && typed.height > 20 && typed.height === added.height, JSON.stringify([added, typed]));
   check("the hint leaves with the first letter", typed.hint === "none", typed.hint);
 
@@ -487,7 +522,7 @@ try {
   await page.keyboard.type(", eggs /code");
   await page.keyboard.press("Enter");
   await page.keyboard.type("x = 1");
-  await page.click("#add-line");
+  await newLine();
   const chips = page.locator(".odoc-stamp");
   await page.keyboard.type("On /date");
   const scrolled = await page.evaluate(async () => {
@@ -558,7 +593,7 @@ try {
 
   // A date above every heading
   await importPage("c.org", "#+TITLE: Loose\n\nJust text\n");
-  await page.click("#add-line");
+  await newLine();
   await page.keyboard.type("Dentist /date");
   await page.keyboard.press("Enter");
   await page.locator(".schedule-primary", { hasText: "Insert" }).click();
@@ -575,7 +610,7 @@ try {
   await opened("Beds");
 
   // Typing a settings line must not make it vanish
-  await page.click("#add-line");
+  await newLine();
   await page.keyboard.press("Enter");
   await page.keyboard.type("#+CATEGORY: garden");
   check("a settings line shows while it is typed", await visible(".odoc-here"));
@@ -598,7 +633,7 @@ try {
   await page.waitForFunction(() => [...document.querySelectorAll(".network-title")].filter((node) => ["Seeds", "Tools"].includes(node.textContent)).length === 2);
   check("Network follows the open page", true);
   await page.click("#toggle-network");
-  await page.click("#add-line");
+  await newLine();
   await page.click('[data-format="link"]');
   await page.locator('.prompt-dialog input[name="target"]').fill("Compost");
   await page.locator('.prompt-dialog input[name="label"]').fill("the heap");
@@ -673,7 +708,7 @@ try {
   // The toolbar beside selected text
   const bar = page.locator(".selection-bar");
   const barButton = (name) => bar.getByRole("button", { name, exact: true });
-  await page.click("#add-line");
+  await newLine();
   await page.keyboard.type("plain turnip");
   check("no toolbar without a selection", !(await bar.isVisible()));
   await page.keyboard.press("ControlOrMeta+Shift+ArrowLeft");
@@ -706,7 +741,7 @@ try {
   await saved();
 
   // Leaving the app stores what was just typed, before the autosave timer.
-  await page.click("#add-line");
+  await newLine();
   await page.keyboard.type("last words");
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });

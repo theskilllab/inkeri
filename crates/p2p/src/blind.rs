@@ -70,6 +70,9 @@ const MAX_BATCH: usize = 4096;
 
 const NONCE: usize = 24;
 
+/// How many requests one device may have open at once.
+const MAX_REQUESTS: u32 = 100;
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -589,7 +592,7 @@ impl Keeper {
         std::fs::create_dir_all(&directory).map_err(storage)?;
         let key = read_or_make_key(&directory.join("device.key")).map_err(storage)?;
         let store = Arc::new(Store::load(directory).map_err(storage)?);
-        let endpoint = bind(reach, SecretKey::from_bytes(&key), port, None).await?;
+        let endpoint = bind(reach, SecretKey::from_bytes(&key), port, None, MAX_REQUESTS).await?;
         let router = Router::builder(endpoint)
             .accept(
                 ALPN,
@@ -802,9 +805,15 @@ mod tests {
     }
 
     async fn device() -> Endpoint {
-        bind(Reach::Direct, SecretKey::generate(), None, None)
-            .await
-            .unwrap()
+        bind(
+            Reach::Direct,
+            SecretKey::generate(),
+            None,
+            None,
+            MAX_REQUESTS,
+        )
+        .await
+        .unwrap()
     }
 
     fn address(keeper: &Keeper) -> (EndpointAddr, String) {

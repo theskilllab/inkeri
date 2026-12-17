@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Added to the iPad app only: the Files app shows its Documents folder,
      which is where exports go. The notes are kept elsewhere. The camera is
-     used for nothing but the code another device shows when pairing. -->
+     used for nothing but the code another device shows when pairing. A mouse
+     is a mouse and not a finger, which is the default only from iOS 17. -->
 <plist version="1.0">
 <dict>
   <key>NSCameraUsageDescription</key>
@@ -10,6 +11,8 @@
   <key>UIFileSharingEnabled</key>
   <true/>
   <key>LSSupportsOpeningDocumentsInPlace</key>
+  <true/>
+  <key>UIApplicationSupportsIndirectInputEvents</key>
   <true/>
 </dict>
 </plist>

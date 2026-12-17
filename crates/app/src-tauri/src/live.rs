@@ -52,6 +52,11 @@ fn has_shared_pages(directory: &std::path::Path) -> bool {
 fn answer_without_node(directory: &std::path::Path, request: &Value) -> Option<Value> {
     match request.get("op").and_then(Value::as_str) {
         Some("open") if !has_shared_pages(directory) => Some(json!({ "ok": true, "live": false })),
+        Some("visitors")
+            if !has_shared_pages(directory) && !directory.join("space.json").exists() =>
+        {
+            Some(json!({ "ok": true, "pages": {} }))
+        }
         Some("space") if !directory.join("space.json").exists() => {
             Some(json!({ "ok": true, "paired": false }))
         }
@@ -115,6 +120,7 @@ mod tests {
 
         assert_eq!(answer("space").unwrap()["paired"], false);
         assert_eq!(answer("open").unwrap()["live"], false);
+        assert_eq!(answer("visitors").unwrap()["pages"], json!({}));
         // Asked for by the user: these need the node.
         assert!(answer("info").is_none());
         assert!(answer("pair-join").is_none());
@@ -122,6 +128,7 @@ mod tests {
         // A paired device, and one with a shared page, must reach the others.
         std::fs::write(directory.join("space.json"), "{}").unwrap();
         assert!(answer("space").is_none());
+        assert!(answer("visitors").is_none());
         std::fs::write(directory.join("pages.json"), r#"{"page":"doc"}"#).unwrap();
         assert!(answer("open").is_none());
         std::fs::remove_dir_all(&directory).unwrap();

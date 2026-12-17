@@ -10,16 +10,18 @@
 //! iroh encrypts the connection from one device to the other; for a machine
 //! that keeps notes without being able to read them, see [`crate::blind`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use automerge::{ChangeHash, sync};
-use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
+use iroh::endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, presets};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl, SecretKey};
 use tokio::sync::{mpsc, watch};
 
+use crate::here::{self, Here, Room};
 use crate::note::{Note, NoteError, Spliced};
 use crate::pair;
 
@@ -32,6 +34,15 @@ pub(crate) const MAX_FRAME: usize = 64 * 1024 * 1024;
 
 /// A note name is sent first on every stream; it is short.
 const MAX_NAME: usize = 256;
+
+/// How many notes another device may sync on one connection: each has a stream
+/// of its own for as long as the connection lasts. The default, 100, left the
+/// rest of a person's notes waiting for ever. It is far above what a journal
+/// kept daily for decades comes to, and costs a few bytes for each.
+const MAX_NOTES: u32 = 32_768;
+
+/// How often another device is told where a caret went, at most.
+const TELL_DELAY: Duration = Duration::from_millis(50);
 
 /// The name [`Peer`] gives its one note.
 const SINGLE: &str = "note";
@@ -303,6 +314,16 @@ impl Handle {
         self.shared.note().heads()
     }
 
+    /// See [`Note::place_at`].
+    pub fn place_at(&self, version: &[ChangeHash], units: usize) -> Option<String> {
+        self.shared.note().place_at(version, units)
+    }
+
+    /// See [`Note::find_place`].
+    pub fn find_place(&self, place: &str) -> Option<usize> {
+        self.shared.note().find_place(place)
+    }
+
     /// Changes whenever a device starts or stops syncing this note.
     pub fn link_changes(&self) -> watch::Receiver<Vec<EndpointId>> {
         self.shared.links.subscribe()
@@ -322,6 +343,7 @@ pub struct Node {
     router: Router,
     paused: Arc<watch::Sender<bool>>,
     news: News,
+    room: Arc<Room>,
     /// The relays in use, when this node uses any.
     relays: Arc<tokio::sync::Mutex<Option<RelayMap>>>,
 }
@@ -329,6 +351,8 @@ pub struct Node {
 #[derive(Debug, Clone)]
 struct Handler {
     notes: Arc<Notes>,
+    news: News,
+    room: Arc<Room>,
     paused: watch::Receiver<bool>,
 }
 
@@ -348,11 +372,16 @@ impl ProtocolHandler for Handler {
             };
             let Ok((send, mut recv)) = stream else { break };
             let notes = self.notes.clone();
+            let (news, room) = (self.news.clone(), self.room.clone());
             tokio::spawn(async move {
                 // The other device says which note the stream is for first.
                 let Ok(name) = read_frame(&mut recv, MAX_NAME).await else {
                     return;
                 };
+                if name == here::STREAM {
+                    tell_who(&notes, &news, &room, remote, send, recv).await;
+                    return;
+                }
                 let Ok(name) = String::from_utf8(name) else {
                     return;
                 };
@@ -375,12 +404,14 @@ fn relay_map(own: Option<RelayUrl>, paused: bool) -> RelayMap {
     }
 }
 
-/// Starts an endpoint; see [`Node::spawn_on`] for `port`.
+/// Starts an endpoint on which another device may have `streams` streams open
+/// at once; see [`Node::spawn_on`] for `port`.
 pub(crate) async fn bind(
     reach: Reach,
     key: SecretKey,
     port: Option<u16>,
     relays: Option<RelayMap>,
+    streams: u32,
 ) -> Result<Endpoint, PeerError> {
     let mut builder = match reach {
         Reach::Internet => {
@@ -399,6 +430,11 @@ pub(crate) async fn bind(
             .map_err(|error| PeerError::Bind(error.to_string()))?;
     }
     builder
+        .transport_config(
+            QuicTransportConfig::builder()
+                .max_concurrent_bidi_streams(streams.into())
+                .build(),
+        )
         .secret_key(key)
         .bind()
         .await
@@ -432,14 +468,18 @@ impl Node {
         paused: bool,
     ) -> Result<Self, PeerError> {
         let relays = (reach == Reach::Internet).then(|| relay_map(relay, paused));
-        let endpoint = bind(reach, key, port, relays.clone()).await?;
+        let endpoint = bind(reach, key, port, relays.clone(), MAX_NOTES).await?;
         let paused = Arc::new(watch::channel(paused).0);
         let host = endpoint.id();
         let notes = Arc::new(Notes::default());
+        let news: News = Arc::new(watch::channel(0).0);
+        let room = Arc::new(Room::new(host));
         let mut router = Router::builder(endpoint).accept(
             ALPN,
             Handler {
                 notes: notes.clone(),
+                news: news.clone(),
+                room: room.clone(),
                 paused: paused.subscribe(),
             },
         );
@@ -452,7 +492,8 @@ impl Node {
             dialled: Arc::default(),
             router,
             paused,
-            news: Arc::new(watch::channel(0).0),
+            news,
+            room,
             relays: Arc::new(tokio::sync::Mutex::new(relays)),
         })
     }
@@ -582,6 +623,7 @@ impl Node {
                         return Err(PeerError::Paused);
                     }
                     *slot = Some(connection.clone());
+                    self.tell_who_on(connection.clone());
                     connection
                 }
             };
@@ -605,6 +647,39 @@ impl Node {
             drop(connection);
         });
         Ok(())
+    }
+
+    /// Tells the other end of a new connection who is on the notes, and hears
+    /// it from there, for as long as the connection lasts.
+    fn tell_who_on(&self, connection: Connection) {
+        let (notes, news, room) = (self.notes.clone(), self.news.clone(), self.room.clone());
+        tokio::spawn(async move {
+            let Ok((mut send, recv)) = connection.open_bi().await else {
+                return;
+            };
+            if write_frame(&mut send, here::STREAM).await.is_ok() {
+                tell_who(&notes, &news, &room, connection.remote_id(), send, recv).await;
+            }
+        });
+    }
+
+    /// Says which note is open on this device, if any; the devices it syncs
+    /// with are told.
+    pub fn enter(&self, own: Option<(String, Here)>) {
+        self.room.enter(own);
+    }
+
+    /// The other devices on each note that is held here.
+    pub fn others_here(&self) -> BTreeMap<String, BTreeMap<EndpointId, Here>> {
+        let mut others = self.room.others();
+        let notes = lock(&self.notes);
+        others.retain(|name, _| notes.contains_key(name));
+        others
+    }
+
+    /// Goes up whenever that may have changed.
+    pub fn here_changes(&self) -> watch::Receiver<u64> {
+        self.room.changes()
     }
 
     /// The names of the notes this device holds.
@@ -714,6 +789,58 @@ pub(crate) async fn read_frame(recv: &mut RecvStream, limit: usize) -> Result<Ve
     Ok(frame)
 }
 
+/// Tells `remote` who is on the notes it shares with this device and hears the
+/// same from it, until the stream closes.
+async fn tell_who(
+    notes: &Notes,
+    news: &News,
+    room: &Room,
+    remote: EndpointId,
+    mut send: SendStream,
+    mut recv: RecvStream,
+) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let session = NEXT.fetch_add(1, Ordering::Relaxed);
+    let hear = async {
+        while let Ok(frame) = read_frame(&mut recv, here::MAX_FRAME).await {
+            room.hear(session, remote, Some(here::read(&frame)));
+        }
+    };
+    let tell = async {
+        let (mut changes, mut news) = (room.changes(), news.subscribe());
+        let mut told = Vec::new();
+        loop {
+            changes.borrow_and_update();
+            news.borrow_and_update();
+            let next = room.tell(remote, |name| {
+                lock(notes)
+                    .get(name)
+                    .is_some_and(|shared| shared.links.borrow().contains(&remote))
+            });
+            if next != told {
+                let Ok(frame) = serde_json::to_vec(&next) else {
+                    return;
+                };
+                if write_frame(&mut send, &frame).await.is_err() {
+                    return;
+                }
+                told = next;
+            }
+            tokio::select! {
+                changed = changes.changed() => if changed.is_err() { return },
+                changed = news.changed() => if changed.is_err() { return },
+            }
+            // Typing moves a caret many times a second.
+            tokio::time::sleep(TELL_DELAY).await;
+        }
+    };
+    tokio::select! {
+        () = hear => {}
+        () = tell => {}
+    }
+    room.hear(session, remote, None);
+}
+
 /// Runs the sync protocol on one stream until it closes.
 ///
 /// Each round sends every message Automerge has for the other side, then
@@ -776,8 +903,6 @@ async fn session(linked: &Linked, mut send: SendStream, mut recv: RecvStream) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     async fn settle(peers: &[&Peer], expected: &str) {
@@ -885,6 +1010,111 @@ mod tests {
         a.shutdown().await;
         b.shutdown().await;
         c.shutdown().await;
+    }
+
+    /// Who `node` sees on `note`: name and whether they type, by device.
+    async fn sees(node: &Node, note: &str, expected: &[(&Node, &str, bool)]) {
+        let wanted: BTreeMap<EndpointId, (Option<String>, bool)> = expected
+            .iter()
+            .map(|(node, name, editing)| (node.id(), (Some((*name).to_owned()), *editing)))
+            .collect();
+        let seen = || -> BTreeMap<EndpointId, (Option<String>, bool)> {
+            let here = node.others_here().remove(note).unwrap_or_default();
+            here.into_iter()
+                .map(|(id, here)| (id, (here.name, here.editing)))
+                .collect()
+        };
+        let wait = async {
+            while seen() != wanted {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        if tokio::time::timeout(Duration::from_secs(5), wait)
+            .await
+            .is_err()
+        {
+            panic!("expected {wanted:?}, saw {:?}", seen());
+        }
+    }
+
+    fn here(name: &str, editing: bool) -> Here {
+        Here {
+            name: Some(name.to_owned()),
+            editing,
+            place: None,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn devices_see_who_is_on_the_notes_they_share() {
+        let mut nodes = Vec::new();
+        for _ in 0..3 {
+            let node = Node::spawn(Reach::Direct, SecretKey::generate());
+            nodes.push(node.await.unwrap());
+        }
+        let [a, b, c] = nodes.try_into().unwrap();
+        for node in [&a, &b, &c] {
+            node.open("all", Note::seeded("all", "").unwrap());
+        }
+        for node in [&a, &b] {
+            node.open("two", Note::seeded("two", "").unwrap());
+        }
+        // Somebody is there before the others connect. b and c only know a.
+        b.enter(Some(("all".to_owned(), here("Bo", false))));
+        for note in ["all", "two"] {
+            b.connect(a.addr(), note).await.unwrap();
+        }
+        c.connect(a.addr(), "all").await.unwrap();
+        sees(&a, "all", &[(&b, "Bo", false)]).await;
+        sees(&c, "all", &[(&b, "Bo", false)]).await;
+        c.enter(Some(("all".to_owned(), here("Cy", true))));
+        sees(&a, "all", &[(&b, "Bo", false), (&c, "Cy", true)]).await;
+        sees(&b, "all", &[(&c, "Cy", true)]).await;
+
+        // b moves to a note c does not have: c only sees that it left.
+        b.enter(Some(("two".to_owned(), here("Bo", true))));
+        sees(&a, "two", &[(&b, "Bo", true)]).await;
+        sees(&c, "all", &[]).await;
+        assert!(!c.room.others().contains_key("two"), "c was not told");
+
+        // Leaving and going away are seen, also one step further.
+        b.enter(None);
+        sees(&a, "two", &[]).await;
+        c.shutdown().await;
+        sees(&a, "all", &[]).await;
+        sees(&b, "all", &[]).await;
+        a.shutdown().await;
+        b.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn hundreds_of_notes_sync_over_one_connection() {
+        const COUNT: usize = 450;
+        let a = Node::spawn(Reach::Direct, SecretKey::generate())
+            .await
+            .unwrap();
+        let b = Node::spawn(Reach::Direct, SecretKey::generate())
+            .await
+            .unwrap();
+        let mut arriving = Vec::new();
+        for index in 0..COUNT {
+            let name = index.to_string();
+            a.open(&name, Note::create(&format!("* {index}\n")).unwrap());
+            arriving.push(b.open(&name, Note::empty()));
+        }
+        let all = async {
+            for index in 0..COUNT {
+                b.connect(a.addr(), &index.to_string()).await.unwrap();
+            }
+            while arriving.iter().any(|handle| !handle.is_ready()) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        let done = tokio::time::timeout(Duration::from_secs(20), all).await;
+        let here = arriving.iter().filter(|handle| handle.is_ready()).count();
+        assert!(done.is_ok(), "only {here} of {COUNT} notes arrived");
+        a.shutdown().await;
+        b.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]

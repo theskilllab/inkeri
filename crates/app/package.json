@@ -18,7 +18,7 @@
     "test:shell": "node scripts/shell-app-check.mjs",
     "test:pages": "node --test scripts/pages-memory.test.mjs scripts/folders.test.mjs",
     "test:import": "node --test scripts/import.test.mjs",
-    "test:live": "node --test scripts/live.test.mjs",
+    "test:live": "node --test scripts/live.test.mjs scripts/here.test.mjs",
     "test:live-app": "node scripts/live-app-check.mjs",
     "test:space": "node --test scripts/space.test.mjs scripts/sync-state.test.mjs",
     "test:space-app": "node scripts/space-app-check.mjs",
