@@ -157,6 +157,14 @@ button {
   outline-offset: 0;
 }
 
+/* WebKit never calls a date field `:focus-visible`: what has the focus is a
+   part inside it. */
+.schedule-popover .schedule-date:focus {
+  border-color: transparent;
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
 .hidden {
   display: none !important;
 }
