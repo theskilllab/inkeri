@@ -100,7 +100,11 @@ try {
   check("opening a file keeps every byte", (await text()) === literate);
   check("headings render", (await page.locator(".odoc-h").count()) === 7, String(await page.locator(".odoc-h").count()));
   check("source blocks render", (await page.locator(".odoc-src").count()) === 5, String(await page.locator(".odoc-src").count()));
-  check("a heading shows its status and tags", (await page.locator(".odoc-h").nth(1).innerText()).replace(/\s+/g, " ") === "NEXT #A Shell shell zsh", JSON.stringify(await page.locator(".odoc-h").nth(1).innerText()));
+  check("a heading shows its status", (await page.locator(".odoc-h").nth(1).innerText()).replace(/\s+/g, " ").trim() === "NEXT #A Shell", JSON.stringify(await page.locator(".odoc-h").nth(1).innerText()));
+  check(
+    "and its tags on the line of its dates",
+    (await page.locator(".odoc-planning").first().evaluate((node) => getComputedStyle(node, "::after").content)) === '":shell: :zsh:"',
+  );
 
   const left = (selector) => page.locator(selector).first().evaluate((node) => node.getBoundingClientRect().left);
   check(

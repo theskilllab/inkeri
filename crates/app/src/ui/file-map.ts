@@ -1,6 +1,13 @@
 import { DEFAULT_KEYWORDS } from "../types";
-import type { AgendaEntry, AgendaResponse, Heading, OrgDocument } from "../types";
-import { titleWithoutDates } from "../dates";
+import type { AgendaEntry, AgendaResponse, DateValue, Heading, OrgDocument } from "../types";
+import {
+  daysBetween,
+  fullDateLabel,
+  relativeDateLabel,
+  shortDateLabel,
+  titleWithoutDates,
+  todayIso,
+} from "../dates";
 import { create } from "./dom";
 
 const OUTLINE_DEPTH = 3;
@@ -17,31 +24,62 @@ function isTask(heading: Heading): boolean {
   return heading.keyword !== null;
 }
 
-function isDated(heading: Heading): boolean {
-  return (
-    heading.planning.scheduled !== null || heading.planning.deadline !== null
-  );
+function isoDate({ year, month, day }: DateValue): string {
+  return [String(year).padStart(4, "0"), ...[month, day].map((part) => String(part).padStart(2, "0"))].join("-");
 }
 
-function headingLabel(heading: Heading): string {
-  return titleWithoutDates(heading.title) || "Untitled heading";
+/** The first day a heading is planned for. */
+function plannedDate(heading: Heading): string | null {
+  const { scheduled, deadline } = heading.planning;
+  const dates = [scheduled, deadline].flatMap((day) => (day ? [isoDate(day.date)] : []));
+  return dates.sort()[0] ?? null;
 }
 
 function summary(headings: Heading[]): HTMLElement {
   const tasks = headings.filter(isTask);
   const done = tasks.filter((heading) => isDone(heading.keyword));
-  const dated = headings.filter(isDated);
-  const node = create("p", "map-summary");
-  node.textContent = `${plural(headings.length, "heading")} · ${plural(
-    tasks.length,
-    "task",
-  )} (${done.length} done) · ${dated.length} dated`;
+  const dated = headings.filter((heading) => plannedDate(heading) !== null);
+  const parts = [plural(headings.length, "heading")];
+  if (tasks.length > 0) parts.push(`${plural(tasks.length, "task")} (${done.length} done)`);
+  if (dated.length > 0) parts.push(`${dated.length} dated`);
+  return create("p", "map-summary", parts.join(" · "));
+}
+
+function sectionTitle(title: string, count: number): HTMLElement {
+  const node = create("h3", "map-heading", title);
+  node.append(create("span", "", String(count)));
   return node;
 }
 
-function section(title: string): HTMLElement {
-  const node = create("section", "map-section");
-  node.append(create("h3", undefined, title));
+/** `date` is a planned day, which can be late, or one in the text. */
+function dayChip(date: string, time: string | null, canBeLate: boolean): HTMLElement {
+  const today = todayIso();
+  const offset = daysBetween(today, date);
+  const state = offset === 0 ? " is-today" : offset < 0 && canBeLate ? " is-late" : "";
+  const day = offset < 0 && !canBeLate ? shortDateLabel(date) : relativeDateLabel(date, today);
+  const node = create("span", `day-chip${state}`, time ? `${day} ${time}` : day);
+  node.title = fullDateLabel(date);
+  return node;
+}
+
+/** One heading: its status or level, title, progress and day. */
+function row(heading: Heading, className: string, chip: HTMLElement | null): HTMLButtonElement {
+  const node = create("button", `map-row ${className}`);
+  node.type = "button";
+  const tag = create("span", "map-tag", heading.keyword ?? `H${heading.level}`);
+  if (heading.keyword) {
+    tag.dataset.keyword = heading.keyword;
+    if (isDone(heading.keyword)) {
+      tag.dataset.state = "done";
+      node.classList.add("is-done");
+    }
+  }
+  const progress = /\s*\[(\d*\/\d*|\d*%)\]/;
+  const title = titleWithoutDates(heading.title);
+  node.append(tag, create("span", "map-title", title.replace(progress, "").trim() || "Untitled heading"));
+  const count = progress.exec(title)?.[1];
+  if (count) node.append(create("span", "map-progress", count));
+  if (chip) node.append(chip);
   return node;
 }
 
@@ -49,80 +87,59 @@ function outline(
   headings: Heading[],
   activeHeading: number | null,
   onJump: (headingIndex: number) => void,
-): HTMLElement {
-  const node = section("Outline");
-  const list = create("div", "map-outline");
-  let deeper = 0;
-
+): HTMLElement[] {
+  const shown = headings.filter((heading) => heading.level <= OUTLINE_DEPTH);
+  const nodes = [sectionTitle("Outline", shown.length)];
   headings.forEach((heading, index) => {
-    if (heading.level > OUTLINE_DEPTH) {
-      deeper += 1;
-      return;
-    }
-    const row = create("button", "map-outline-row");
-    row.type = "button";
-    row.dataset.mapIndex = String(index);
-    row.style.setProperty("--map-indent", `${(heading.level - 1) * 12}px`);
-    if (index === activeHeading) row.setAttribute("aria-current", "location");
-    const tag = create(
-      "span",
-      "map-tag",
-      heading.keyword ?? `H${heading.level}`,
+    if (heading.level > OUTLINE_DEPTH) return;
+    const date = plannedDate(heading);
+    const node = row(
+      heading,
+      "map-outline-row",
+      date ? dayChip(date, null, !isDone(heading.keyword)) : null,
     );
-    if (heading.keyword) {
-      tag.dataset.keyword = heading.keyword;
-      if (isDone(heading.keyword)) tag.dataset.state = "done";
-    }
-    row.append(tag, create("span", "map-title", headingLabel(heading)));
-    row.addEventListener("click", () => onJump(index));
-    list.append(row);
+    node.dataset.mapIndex = String(index);
+    node.style.setProperty("--map-indent", `${(heading.level - 1) * 14}px`);
+    if (index === activeHeading) node.setAttribute("aria-current", "location");
+    node.addEventListener("click", () => onJump(index));
+    nodes.push(node);
   });
-
-  node.append(list);
+  const deeper = headings.length - shown.length;
   if (deeper > 0) {
-    node.append(
-      create(
-        "p",
-        "map-deeper",
-        `${plural(deeper, "deeper heading")} not shown.`,
-      ),
-    );
+    nodes.push(create("p", "map-empty map-deeper", `${plural(deeper, "deeper heading")} not shown.`));
   }
-  return node;
+  return nodes;
 }
 
 function agendaSection(
+  headings: Heading[],
   entries: AgendaEntry[],
   onJump: (headingIndex: number) => void,
-): HTMLElement {
-  const node = section("Agenda on this page");
-  if (entries.length === 0) {
-    node.append(create("p", "map-agenda-empty", "Nothing dated on this page."));
-    return node;
+): HTMLElement[] {
+  // A heading's own days make one row, every date in its text another.
+  const planned = new Set<number>();
+  const rows = [...entries]
+    .sort(
+      (left, right) =>
+        left.date.localeCompare(right.date) || (left.time ?? "").localeCompare(right.time ?? ""),
+    )
+    .filter((entry) => {
+      if (entry.kind === "TIMESTAMP") return true;
+      if (planned.has(entry.headingIndex)) return false;
+      planned.add(entry.headingIndex);
+      return true;
+    });
+  const nodes = [sectionTitle("Agenda on this page", rows.length)];
+  if (rows.length === 0) nodes.push(create("p", "map-empty", "Nothing dated on this page."));
+  for (const entry of rows) {
+    const heading = headings[entry.headingIndex];
+    if (!heading) continue;
+    const late = entry.kind !== "TIMESTAMP" && !isDone(heading.keyword);
+    const node = row(heading, "map-agenda-row", dayChip(entry.date, entry.time, late));
+    node.addEventListener("click", () => onJump(entry.headingIndex));
+    nodes.push(node);
   }
-  const list = create("div", "map-agenda");
-  const sorted = [...entries].sort((left, right) => {
-    if (left.date !== right.date) return left.date.localeCompare(right.date);
-    return (left.time ?? "").localeCompare(right.time ?? "");
-  });
-  for (const entry of sorted) {
-    const row = create("button", "map-agenda-row");
-    row.type = "button";
-    row.dataset.mapAgendaIndex = String(entry.headingIndex);
-    row.append(
-      create(
-        "span",
-        "map-date",
-        entry.time ? `${entry.date} ${entry.time}` : entry.date,
-      ),
-      create("span", "map-agenda-title", titleWithoutDates(entry.title) || "Untitled heading"),
-    );
-    row.setAttribute("aria-label", `${entry.kind} ${entry.date}: ${entry.title}`);
-    row.addEventListener("click", () => onJump(entry.headingIndex));
-    list.append(row);
-  }
-  node.append(list);
-  return node;
+  return nodes;
 }
 
 export interface FileMapOptions {
@@ -146,8 +163,8 @@ export function renderFileMap(host: HTMLElement, options: FileMapOptions): void 
     return;
   }
   host.append(summary(headings));
-  host.append(outline(headings, options.activeHeading, options.onJump));
-  host.append(agendaSection(options.agenda.entries, options.onJump));
+  host.append(...outline(headings, options.activeHeading, options.onJump));
+  host.append(...agendaSection(headings, options.agenda.entries, options.onJump));
 }
 
 export function setActiveHeadingRow(

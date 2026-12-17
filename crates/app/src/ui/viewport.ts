@@ -37,19 +37,24 @@ export function visibleArea(): Visible {
 export function followVisibleArea(onShrink: () => void): void {
   const view = window.visualViewport;
   if (!view) return;
-  const style = document.documentElement.style;
+  const root = document.documentElement;
+  const style = root.style;
   let height = Infinity;
   const update = () => {
     const now = covered();
     if (!now) {
       if (height === Infinity) return;
       height = Infinity;
+      delete root.dataset.covered;
       for (const name of ["top", "bottom", "height"]) style.removeProperty(`--view-${name}`);
       // The page can stay scrolled after the keyboard has gone.
       window.scrollTo(0, 0);
       return;
     }
     const below = document.documentElement.clientHeight - now.offsetTop - now.height;
+    // Less height than a browser's own bars take: a keyboard is out.
+    if (root.clientHeight - now.height > 100) root.dataset.covered = "";
+    else delete root.dataset.covered;
     style.setProperty("--view-top", `${now.offsetTop}px`);
     style.setProperty("--view-bottom", `${Math.max(0, below)}px`);
     style.setProperty("--view-height", `${now.height}px`);

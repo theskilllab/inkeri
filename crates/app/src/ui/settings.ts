@@ -1,5 +1,6 @@
 import type { ImportPlan, ImportResult } from "../import";
 import { create } from "./dom";
+import { icon } from "./icons";
 import type { TextSize, ThemeMode } from "./state";
 
 function plural(count: number, noun: string): string {
@@ -38,6 +39,8 @@ export interface SettingsCallbacks {
 export interface SettingsController {
   /** Shows the settings, at `section` when given. */
   open: (section?: string) => void;
+  /** On a phone, from a section to the list of them; false when already there. */
+  back: () => boolean;
   close: () => void;
 }
 
@@ -467,7 +470,7 @@ export function initSettings(
     close.type = "button";
     close.setAttribute("aria-label", "Close settings");
     close.title = "Close settings · Esc";
-    close.append(create("span", "close-glyph", "×"));
+    close.append(icon("close"));
     close.addEventListener("click", () => callbacks.onClose());
     head.append(heading, saved, close);
     content.append(head);
@@ -500,6 +503,7 @@ export function initSettings(
       button.dataset.section = section.id;
       button.addEventListener("click", () => {
         active = section;
+        layout.dataset.level = "section";
         renderContent();
       });
       nav.append(button);
@@ -514,7 +518,17 @@ export function initSettings(
   function open(section?: string): void {
     active = SECTIONS.find((candidate) => candidate.id === section) ?? active;
     build();
+    // A phone shows the list of sections first, then one of them.
+    host.firstElementChild?.setAttribute("data-level", section ? "section" : "list");
     host.classList.remove("hidden");
+  }
+
+  function back(): boolean {
+    const layout = host.querySelector<HTMLElement>(".settings-layout");
+    if (layout?.dataset.level !== "section") return false;
+    layout.dataset.level = "list";
+    callbacks.devices.close();
+    return true;
   }
 
   function close(): void {
@@ -523,5 +537,5 @@ export function initSettings(
     host.classList.add("hidden");
   }
 
-  return { open, close };
+  return { open, back, close };
 }

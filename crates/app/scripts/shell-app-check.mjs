@@ -81,8 +81,8 @@ async function focusEnd() {
 }
 
 /**
- * A phone: the sidebar lies over the page, and a keyboard covers part of the
- * screen. No browser here has such a keyboard, so `visualViewport` is played:
+ * A phone: one thing at a time has the screen, and a keyboard covers part of
+ * it. No browser here has such a keyboard, so `visualViewport` is played:
  * as on iOS the page keeps its height, less of it is seen, and what is seen
  * may have been scrolled down.
  */
@@ -106,26 +106,92 @@ async function phone() {
   await page.setInputFiles("#page-import-file", { name: "long.org", mimeType: "text/plain", buffer: Buffer.from(text) });
   await page.waitForFunction(() => document.querySelector("#breadcrumb b").textContent === "Long");
 
-  const isOpen = () => page.evaluate(() => document.querySelector("#app").dataset.drawerOpen === "true");
-  const choose = async (name, selector, shown) => {
-    await page.click("#sidebar-toggle");
-    await page.locator(selector).first().click();
-    await page.waitForFunction((title) => document.querySelector("#breadcrumb b").textContent === title, shown);
-    check(`the sidebar closes after choosing ${name}`, !(await isOpen()));
+  // One thing at a time has the screen.
+  const screen = () =>
+    page.evaluate(() => {
+      const seen = (selector) => document.querySelector(selector).getClientRects().length > 0;
+      return [
+        ["Pages", "#section-pages"],
+        ["Journal", "#section-journal"],
+        ["Agenda", "#agenda-view"],
+        ["Settings", "#settings-view"],
+        ["note", "#editor"],
+        ["bar", "#phone-bar"],
+        ["back", "#phone-back"],
+      ]
+        .filter(([, selector]) => seen(selector))
+        .map(([name]) => name)
+        .join();
+    });
+  const shows = async (name, wanted) => {
+    const at = await screen();
+    check(name, at === wanted, at);
   };
-  await choose("Settings", "#settings-button", "Settings");
-  await choose("Settings again", "#settings-button", "Long");
-  await choose("the agenda", "#agenda-full-view", "Agenda");
-  await choose("a page", "#pages-list .page-row", "Long");
-  await choose("a new page", "#new-page", "Untitled");
-  await choose("an agenda entry", "#agenda .agenda-title", "Long");
-  await page.click("#sidebar-toggle");
-  await page.click("#journal-mode");
-  await page.click("#collapse-pages");
-  check("and stays open for its own buttons", await isOpen());
-  await page.click("#collapse-pages");
-  await page.mouse.click(380, 400);
-  check("a tap beside it closes it", !(await isOpen()));
+  const tab = (name) => page.click(`#phone-bar [data-tab=${name}]`);
+  const back = () => page.click("#phone-back");
+  const title = (wanted) =>
+    page.waitForFunction((text) => document.querySelector("#breadcrumb b").textContent === text, wanted);
+  await shows("a phone shows only the note", "note,back");
+  await back();
+  await shows("Back leads to the pages", "Pages,bar");
+  await page.locator("#pages-list .page-row").first().click();
+  await title("Long");
+  await page.waitForSelector("#editor .odoc", { state: "visible" });
+  await shows("a page opens over them", "note,back");
+  await back();
+  await tab("journal");
+  await shows("the journal has a screen", "Journal,bar");
+  check("with all of it unfolded", await page.locator("#journal .week-strip").isVisible());
+  await page.click("#journal-today");
+  await page.waitForSelector("#editor .odoc", { state: "visible" });
+  await back();
+  await shows("Back from a day leads to the journal", "Journal,bar");
+  await tab("agenda");
+  await shows("the agenda has a screen", "Agenda,bar,back");
+  check("its button is marked", (await page.locator("#phone-bar [aria-current=page]").innerText()) === "Agenda");
+  await page.locator("#agenda-view .agenda-title").first().click();
+  await title("Long");
+  await page.waitForTimeout(300);
+  await shows("an entry opens its page", "note,back");
+  await back();
+  await shows("and Back leads to the agenda", "Agenda,bar,back");
+  await back();
+  await shows("and then to the pages", "Pages,bar");
+  await tab("search");
+  await page.keyboard.type("Long");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("#editor .odoc", { state: "visible" });
+  await shows("a search result opens", "note,back");
+  await back();
+  await page.click("#settings-button");
+  await shows("the settings have the screen", "Settings,back");
+  check("first the list of sections", !(await page.locator(".settings-content").isVisible()));
+  await page.click(".settings-nav-item[data-section=backup]");
+  check("then one section", (await page.locator(".settings-content").isVisible()) && !(await page.locator(".settings-nav").isVisible()));
+  await back();
+  check("Back leads to the list", await page.locator(".settings-nav").isVisible());
+  await back();
+  await shows("and out of the settings", "Pages,bar");
+  await page.click("#new-page");
+  await title("Untitled");
+  await shows("a new page opens", "note,back");
+  await back();
+  await page.locator("#pages-list .page-row-wrap", { hasText: "Untitled" }).locator(".page-menu").click();
+  await page.locator(".menu-item", { hasText: "Delete" }).click();
+  await page.locator(".dialog-actions button", { hasText: "Delete" }).click();
+  await page.waitForFunction(() => document.querySelectorAll("#pages-list .page-row").length === 1);
+  await page.waitForTimeout(300);
+  await shows("deleting a page stays in the list", "Pages,bar");
+  await page.locator("#pages-list .page-row").first().click();
+  await title("Long");
+  await page.waitForSelector("#editor .odoc", { state: "visible" });
+  const edge = () =>
+    page.evaluate(() => Math.round(window.innerHeight - document.querySelector("#format-bar").getBoundingClientRect().bottom));
+  const inside = await page.evaluate(() =>
+    [...document.querySelectorAll(".odoc-planning, .odoc-chip, .odoc-h")].every((node) => node.getBoundingClientRect().right <= innerWidth),
+  );
+  check("headings and their dates fit the screen", inside);
+  check("the formatting bar is at the bottom", (await edge()) === 0, String(await edge()));
 
   // What is seen, and where things are in it.
   const seen = () =>
@@ -138,21 +204,20 @@ async function phone() {
       const bar = document.querySelector(".selection-bar");
       return {
         header: box(".centre-bar").top - top,
-        below: top + height - box(".centre").bottom,
+        below: top + height - box(".format-bar").bottom,
         caretTop: caret.top - box(".editor-region").top,
-        caretBottom: top + height - caret.bottom,
+        caretBottom: box(".editor-region").bottom - caret.bottom,
         bar: bar.hidden ? null : [bar.getBoundingClientRect().top - top, top + height - bar.getBoundingClientRect().bottom],
         scrolled: window.scrollY,
       };
     });
   const fits = (at) => at.header === 0 && at.below === 0 && at.caretTop >= 0 && at.caretBottom >= 0;
   const lines = page.locator(".odoc-p", { hasText: "A line" });
-  // Opening an entry scrolls to its heading.
   await page.waitForTimeout(600);
   // The last line that shows now is under the keyboard once it is out.
   const last = await page.evaluate(() => {
     const all = [...document.querySelectorAll(".odoc-p")];
-    return all.findLastIndex((line) => line.textContent.startsWith("A line") && line.getBoundingClientRect().bottom < 760);
+    return all.findLastIndex((line) => line.textContent.startsWith("A line") && line.getBoundingClientRect().bottom < 700);
   });
   await page.locator(".odoc-p").nth(last).click();
   await page.keyboard.press("End");
@@ -316,14 +381,45 @@ try {
   await page.click("#add-line");
   const chips = page.locator(".odoc-stamp");
   await page.keyboard.type("On /date");
+  const scrolled = await page.evaluate(async () => {
+    const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const menu = document.querySelector(".slash-menu");
+    const region = document.querySelector("#editor-region");
+    // Room to scroll in, whatever the length of the note.
+    document.querySelector("#editor").style.paddingBottom = "900px";
+    await frame();
+    const away = () => Math.round(menu.getBoundingClientRect().top - getSelection().getRangeAt(0).getBoundingClientRect().top);
+    const before = [away(), region.scrollTop];
+    region.scrollTop += 12;
+    await frame();
+    const after = [away(), region.scrollTop];
+    document.querySelector("#editor").style.paddingBottom = "";
+    await frame();
+    return { open: !menu.hidden, moved: after[1] - before[1], before: before[0], after: after[0] };
+  });
+  check(
+    "the menu stays at the caret when the note scrolls",
+    scrolled.open && scrolled.moved === 12 && Math.abs(scrolled.before - scrolled.after) <= 1,
+    JSON.stringify(scrolled),
+  );
   await page.keyboard.press("Enter");
+  await page.waitForSelector(".schedule-popover");
+  check("the date field has the focus", await page.evaluate(() => document.activeElement?.id === "schedule-date"));
   const inADay = await page.evaluate(() => {
     const day = new Date(Date.now() + 86_400_000);
     return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
   });
   await page.locator(".schedule-quick-button", { hasText: "Tomorrow" }).click();
   await page.locator(".schedule-primary", { hasText: "Insert" }).click();
-  await page.keyboard.type("we sow /date");
+  await page.keyboard.type("we sow /");
+  const list = await page.evaluate(async () => {
+    const menu = document.querySelector(".slash-menu");
+    menu.scrollTop = 30;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return { open: !menu.hidden, top: menu.scrollTop };
+  });
+  check("and its own list can be scrolled", list.open && list.top === 30, JSON.stringify(list));
+  await page.keyboard.type("date");
   await page.keyboard.press("Enter");
   await page.waitForSelector(".schedule-popover");
   await page.keyboard.press("Escape");
@@ -428,6 +524,42 @@ try {
   await page.locator("#agenda .agenda-title", { hasText: "Dig over" }).click();
   await opened("Beds");
   check("the sidebar agenda opens its page", true);
+
+  // A day in the text is enough to have a task in the list once.
+  const day = await page.evaluate(() => {
+    const date = new Date(Date.now() + 2 * 86_400_000);
+    return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+  });
+  await importPage("c.org", `#+TITLE: Shopping\n\nFirst line.\n* TODO Fetch the order :town:\nReady on <${day}>.\n* TODO Find a ladder :town:\n`);
+  await page.click("#agenda-full-view");
+  await page.locator("#agenda-view .agenda-title", { hasText: "Find a ladder" }).waitFor();
+  check("a task with a date in its text is listed once", (await page.locator("#agenda-view .agenda-title", { hasText: "Fetch the order" }).count()) === 1);
+  await page.click("#agenda-full-view");
+  const underTitle = () =>
+    page.evaluate(() => {
+      const title = document.querySelector('.odoc-meta-line[data-key="TITLE"]').getBoundingClientRect();
+      const line = [...document.querySelectorAll(".odoc-p")].find((node) => node.textContent === "First line.");
+      return Math.round(line.getBoundingClientRect().top - title.bottom);
+    });
+  check("the empty line under the title takes no room", (await underTitle()) === 16, String(await underTitle()));
+  await page.locator('.odoc-meta-line[data-key="TITLE"] .odoc-meta-text').click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Typed");
+  await page.waitForFunction(() => document.querySelector("#canonical").value.startsWith("#+TITLE: Shopping\nTyped\n\nFirst line."));
+  check("Enter in the title still starts a line there", await page.locator(".odoc-p", { hasText: "Typed" }).isVisible());
+  // Focus is shown on every kind of button and field.
+  await page.locator(".odoc-h-text").first().click();
+  await page.click("[data-format=schedule]");
+  const rings = await page.evaluate(() =>
+    [...document.querySelectorAll(".schedule-popover :is(button, input)")].map((node) => {
+      node.focus({ focusVisible: true });
+      const { outlineStyle, outlineWidth } = getComputedStyle(node);
+      return `${outlineStyle} ${outlineWidth}`;
+    }),
+  );
+  check("focus shows everywhere in the schedule picker", rings.length > 5 && rings.every((ring) => ring === "solid 2px"), rings.join());
+  await page.keyboard.press("Escape");
 
   // The toolbar beside selected text
   const bar = page.locator(".selection-bar");

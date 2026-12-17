@@ -7,6 +7,7 @@
 import type { PageSummary, AgendaItem, PagesApi } from "../pages";
 import {
   addDays,
+  dateChips,
   daysBetween,
   fullDateLabel,
   relativeDateLabel,
@@ -15,7 +16,7 @@ import {
   titleWithoutDates,
 } from "../dates";
 import { create } from "./dom";
-import { icon } from "./icons";
+import { icon, type IconName } from "./icons";
 
 export type AgendaStatus = "TODO" | "NEXT" | "WAIT" | "Done";
 
@@ -177,32 +178,37 @@ function dueClass(row: AgendaRowModel, today: string): string {
   return "";
 }
 
-function chip(label: string, extra = ""): HTMLElement {
-  const node = create("span", `agenda-chip ${extra}`.trim(), label);
+function dateChip(image: IconName, label: string, state: string, date: string): HTMLElement {
+  const node = create("span", `agenda-chip${state ? ` is-${state}` : ""}`);
+  node.append(icon(image), label);
+  node.title = fullDateLabel(date);
   return node;
 }
 
-function dateChip(kind: "scheduled" | "deadline", date: string, today: string, done: boolean): HTMLElement {
-  const prefix = kind === "scheduled" ? "Sched" : "Due";
-  const label = date === today ? relativeDateLabel(date, today) : shortDateLabel(date);
-  const late = !done && kind === "deadline" && daysBetween(today, date) < 0;
-  const node = chip(`${prefix} ${label}`, `${kind}${late ? " is-late" : ""}${done ? " is-done" : ""}`);
-  node.title = fullDateLabel(date);
-  return node;
+/** A heading's title without what is shown beside it or means nothing here. */
+function rowTitle(row: AgendaRowModel): string {
+  // A progress cookie only means something beside its list.
+  return titleWithoutDates(row.title).replace(/\s*\[(\d*\/\d*|\d*%)\]/g, "") || "Untitled heading";
 }
 
 function rowChips(row: AgendaRowModel, today: string): HTMLElement[] {
   const chips: HTMLElement[] = [];
   const status = statusOf(row.keyword);
-  if (row.keyword) chips.push(chip(row.keyword, `keyword${status ? ` status-${status.toLowerCase()}` : ""}`));
-  if (row.scheduled) chips.push(dateChip("scheduled", row.scheduled.date, today, row.state === "done"));
-  if (row.deadline) chips.push(dateChip("deadline", row.deadline.date, today, row.state === "done"));
+  if (row.keyword) {
+    const state = status ? ` status-${status.toLowerCase()}` : "";
+    chips.push(create("span", `agenda-chip keyword${state}`, row.keyword));
+  }
+  const scheduled = row.scheduled?.date ?? null;
+  const deadline = row.deadline?.date ?? null;
+  for (const { kind, label, state } of dateChips(scheduled, deadline, today, row.state === "done")) {
+    const date = (kind === "scheduled" ? scheduled : deadline) as string;
+    chips.push(dateChip(kind === "scheduled" ? "clock" : "flag", label, state, date));
+  }
   if (row.written) {
     const { date, time } = row.written;
-    const day = date === today ? relativeDateLabel(date, today) : shortDateLabel(date);
-    const node = chip(time ? `${day} ${time}` : day);
-    node.title = fullDateLabel(date);
-    chips.push(node);
+    const offset = daysBetween(today, date);
+    const day = offset < 0 ? shortDateLabel(date) : relativeDateLabel(date, today);
+    chips.push(dateChip("cal", time ? `${day} ${time}` : day, offset === 0 ? "today" : "", date));
   }
   return chips;
 }
@@ -350,7 +356,7 @@ export function createAgenda(options: {
   function titleButton(row: AgendaRowModel): HTMLButtonElement {
     const button = create("button", "agenda-title");
     button.type = "button";
-    button.textContent = titleWithoutDates(row.title) || "Untitled heading";
+    button.textContent = rowTitle(row);
     button.addEventListener("click", () => options.actions.openItem(anchorItem(row)));
     return button;
   }
@@ -358,15 +364,13 @@ export function createAgenda(options: {
   function sidebarRow(row: AgendaRowModel, today: string): HTMLElement {
     const item = create("div", "agenda-row");
     const title = titleButton(row);
-    // A progress cookie only means something beside its list.
-    title.textContent = titleWithoutDates(row.title).replace(/\s*\[(\d*\/\d*|\d*%)\]/g, "") || "Untitled heading";
     title.title = `${row.title || "Untitled heading"} · ${pageLabel(row, pages)}`;
     item.append(checkbox(row, !isOpen(row)), title);
     if (!isOpen(row)) item.classList.add("is-done");
     if (row.date) {
       const offset = daysBetween(today, row.date);
       const state = offset < 0 ? "is-late" : offset === 0 ? "is-today" : "";
-      const date = chip(relativeDateLabel(row.date, today), state);
+      const date = create("span", `day-chip ${state}`.trim(), relativeDateLabel(row.date, today));
       date.title = fullDateLabel(row.date);
       item.append(date);
     }
@@ -484,15 +488,12 @@ export function createAgenda(options: {
     const done = row.state === "done";
     const item = create("div", `agenda-page-row ${dueClass(row, today)}${done ? " is-done" : ""}`.trim());
     item.append(checkbox(row, done));
-    const body = create("div", "agenda-page-body");
-    body.append(titleButton(row));
-    body.append(create("span", "agenda-source", pageLabel(row, pages)));
+    item.append(titleButton(row), create("span", "agenda-source", pageLabel(row, pages)));
     const chips = create("div", "agenda-chips");
     chips.append(...rowChips(row, today));
     const repeat = repeatLabel(row.repeat);
     if (repeat) chips.append(create("span", "agenda-repeat", repeat));
-    body.append(chips);
-    item.append(body);
+    item.append(chips);
     return item;
   }
 
@@ -526,7 +527,12 @@ export function createAgenda(options: {
     if (totals.overdue + totals.today + totals.week === 0 && !filtersOn) {
       summary += " — Nothing scheduled";
     } else {
-      summary += ` — ${totals.overdue} overdue · ${totals.today} today · ${totals.week} this week`;
+      const parts = [
+        totals.overdue > 0 && `${totals.overdue} overdue`,
+        totals.today > 0 && `${totals.today} today`,
+        totals.week > 0 && `${totals.week} this week`,
+      ].filter(Boolean);
+      if (parts.length > 0) summary += ` — ${parts.join(" · ")}`;
     }
     header.append(create("p", "agenda-summary", summary));
     options.page.append(header, filterBar(today));
@@ -643,10 +649,15 @@ export function createAgenda(options: {
       rows = mergeRows([...week, ...later].filter((item) => isOpen(item) || item.kind === "timestamp"));
       const openRows = mergeRows(todos.filter(isOpen));
       const seen = new Set(rows.map((row) => row.key));
+      // With a date in its text a task is in the list already, on that day.
+      const written = new Set(
+        rows.filter((row) => row.written).map((row) => `${row.noteId}:${row.headingPos}`),
+      );
       unscheduled = [];
       for (const row of openRows) {
-        if (row.date === "") unscheduled.push(row);
-        else if (!seen.has(row.key)) rows.push(row);
+        if (row.date === "") {
+          if (!written.has(row.key)) unscheduled.push(row);
+        } else if (!seen.has(row.key)) rows.push(row);
       }
       doneRows = mergeRows(recentlyDone, true);
       error = null;

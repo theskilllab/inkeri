@@ -67,6 +67,7 @@
 
       <main class="centre">
         <header class="centre-bar">
+          <button id="phone-back" class="icon-button" type="button" data-icon="back" aria-label="Back"></button>
           <button id="sidebar-toggle" class="icon-button" type="button" data-icon="sidebar" aria-label="Toggle sidebar" title="Toggle sidebar · ⌘\"></button>
           <div id="breadcrumb" class="breadcrumb">Untitled</div>
           <div id="status" class="save-state" role="status">Saved</div>
@@ -146,6 +147,13 @@
           </div>
         </div>
       </aside>
+
+      <nav id="phone-bar" class="phone-bar" aria-label="Main">
+        <button type="button" data-tab="journal" data-icon="book"><span>Journal</span></button>
+        <button type="button" data-tab="pages" data-icon="file"><span>Pages</span></button>
+        <button type="button" data-tab="agenda" data-icon="agenda"><span>Agenda</span></button>
+        <button type="button" data-tab="search" data-icon="search"><span>Search</span></button>
+      </nav>
 
       <div id="scrim" class="scrim hidden"></div>
       <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
