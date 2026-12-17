@@ -37,7 +37,7 @@ app renders. `setPagesApi(null)` resets.
 | `renamePage(noteId, title)` | `PageDoc` | Edits the `#+TITLE:` line; the returned `source` has it. |
 | `deletePage(noteId)` | | Deleting an unknown id is not an error. |
 | `journalPage(date)` | `PageDoc \| null` | `date` is `YYYY-MM-DD`. `null` until the day is first saved: show `#+TITLE: <date>` from memory. |
-| `saveJournal(date, source)` | `PageDoc` | The first call makes the day's page; later calls are ordinary edits. |
+| `createJournal(date, source)` | `PageDoc` | Makes the day's page. A day that has one already is returned unchanged; edit it with `savePage`. |
 | `agenda({from?, to?, today?, includeClosed?, collapse?, limit?})` | `AgendaItem[]` | Scheduled and deadline entries, inclusive dates. `today` is the local calendar day that places repeaters; `collapse` returns a repeating item once at its next occurrence. |
 | `openTodos(limit?, today?)` | `AgendaItem[]` | Open to-do headings; an item with no date has `date: ""`. A repeating item reports its next occurrence. |
 | `recentlyDone(limit?)` | `AgendaItem[]` | DONE headings, newest `CLOSED:` first. Cancelled headings never appear. |
@@ -71,8 +71,10 @@ app renders. `setPagesApi(null)` resets.
 
 - The shell opens **today's journal** at launch. `journalPage(date)` is `null`
   until the day is first saved, so the editor shows `#+TITLE: <date>` as an
-  unsaved draft. The first edit calls `saveJournal(date, source)`, which makes
-  the page. Opening a day alone creates nothing.
+  unsaved draft. The first edit calls `createJournal(date, source)`, which
+  makes the page. Opening a day alone creates nothing. When the day's page
+  arrives from another device or an import while its draft is on screen, the
+  page takes the draft's place and what was typed is added at its end.
 - **Export this page**, in the page menu, writes the page's own text as one
   `.org` file, through the same save panel.
 - **Export everything** is a UI action, not a seam method: it reads
@@ -89,7 +91,7 @@ Settings → Backup → **Import from export zip** reads a zip made by Export
 everything. It is a UI action over the seam (`crates/app/src/import.ts`), with
 no Rust command: the webview reads the zip (stored or deflated entries, CRC
 checked, size limits) and uses `listPages`, `openPage`, `journalPage`,
-`createPage` and `saveJournal`.
+`createPage` and `createJournal`.
 
 - **Dry run first.** Choosing a file only plans: the preview lists what would be
   added, what is already here, what is kept as it is, and what is skipped.
@@ -97,8 +99,8 @@ checked, size limits) and uses `listPages`, `openPage`, `journalPage`,
 - **Never overwrites.** Only `new` items are written. A page whose title and
   `#+FOLDER:` match an existing page but whose text differs is kept as it is and
   reported; so is a journal day that already has different text. Before each
-  journal write the day is checked again, because `saveJournal` on an existing
-  day is an edit.
+  journal write the day is checked again, and `createJournal` leaves an existing
+  day alone.
 - **Idempotent.** A page counts as already present when an existing page with
   the same title and folder has the same text (line endings and trailing
   whitespace ignored). Importing the same zip twice adds nothing the second time.

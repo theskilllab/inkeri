@@ -4,6 +4,7 @@ import type { DocEditor, ScheduleRequest, TextStyle } from "./doc/editor";
 import "./doc/doc.css";
 import { OrgClient } from "./org";
 import { pagesApi } from "./pages";
+import { joinDraft } from "./journal-draft";
 import { exportEverything, exportPage, todayIso } from "./export";
 import { setPageFolder } from "./folder";
 import { LIVE_DEFAULT_PORT, LiveNote, startPort, tauriLink, webSocketLink } from "./live";
@@ -425,7 +426,51 @@ async function refreshPages(): Promise<void> {
   }
 }
 
+/**
+ * Puts a day that now has a page in the place of the draft on screen. Text
+ * typed in the draft is added to it. Returns false while text is being
+ * composed, which must not be interrupted.
+ */
+function showArrivedDay(day: PageDoc): boolean {
+  if (!pageEditor || !journalDate || pageEditor.editor.view.composing) return false;
+  if (paneWriter !== null) flushPaneSync();
+  const text = joinDraft(day.source, source, journalTemplate(journalDate));
+  // Taken now: the note may move on before the editor follows it.
+  const known = space?.knownFor(day.noteId);
+  currentPage = day;
+  activePageId = day.noteId;
+  pageEditorKey = pageKey();
+  journalDraft = false;
+  pageHistory = [day.noteId];
+  historyIndex = 0;
+  ui.activePageId = day.noteId;
+  ui.pageHistory = [...pageHistory];
+  ui.historyIndex = historyIndex;
+  if (text !== source) {
+    source = text;
+    model = client.parse(source);
+    pageEditor.setText(text);
+  }
+  if (text === day.source) setSaveState("saved");
+  else scheduleAutosave();
+  refresh();
+  void persistUi();
+  void attachLive(
+    day.noteId,
+    known?.text === day.source
+      ? { source: day.source, own: known.version, text: day.source, version: known.version }
+      : undefined,
+  );
+  return true;
+}
+
 async function refreshOpenPageFromStore(): Promise<void> {
+  if (journalDraft && journalDate && !savingPage) {
+    const date = journalDate;
+    const day = await pagesClient.journalPage(date);
+    if (day && journalDraft && journalDate === date && !savingPage) showArrivedDay(day);
+    return;
+  }
   if (
     !activePageId ||
     savingPage ||
@@ -723,7 +768,17 @@ async function saveCurrentPage(): Promise<boolean> {
     window.clearTimeout(autoSaveTimer);
     autoSaveTimer = 0;
     try {
-      currentPage = await pagesClient.saveJournal(date, value);
+      const day = await pagesClient.createJournal(date, value);
+      if (day.source !== value) {
+        // The day was made meanwhile, by another device or an import.
+        savingPage = false;
+        if (!showArrivedDay(day)) {
+          saveAgain = true;
+          return false;
+        }
+        return await saveCurrentPage();
+      }
+      currentPage = day;
       activePageId = currentPage.noteId;
       // Still the same note: the draft just received its id.
       if (pageEditor && journalDate === date) pageEditorKey = pageKey();

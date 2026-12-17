@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { setPageFolder } from "../src/folder.ts";
+import { joinDraft } from "../src/journal-draft.ts";
 import { createTauriPages } from "../src/pages-tauri.ts";
 import { createMemoryPages } from "../src/pages-memory.ts";
 
@@ -52,18 +53,29 @@ test("page folder metadata is read from the org preamble", async () => {
   );
 });
 
-test("a journal day exists after its first save only", async () => {
+test("a journal day exists once it is made, and making it again changes nothing", async () => {
   const pages = createMemoryPages();
   assert.equal(await pages.journalPage("2026-11-09"), null);
-  const day = await pages.saveJournal("2026-11-09", "#+TITLE: 2026-11-09\n");
+  const day = await pages.createJournal("2026-11-09", "#+TITLE: 2026-11-09\n");
   assert.equal((await pages.journalPage("2026-11-09")).noteId, day.noteId);
-  const again = await pages.saveJournal("2026-11-09", "#+TITLE: 2026-11-09\n\nmore\n");
-  assert.equal(again.noteId, day.noteId);
+  const again = await pages.createJournal("2026-11-09", "#+TITLE: 2026-11-09\n\nmore\n");
+  assert.deepEqual(again, day);
   const rows = await pages.listPages();
   assert.equal(rows.length, 1);
   assert.equal(rows[0].kind, "journal");
   assert.equal(rows[0].journalDate, "2026-11-09");
   await assert.rejects(pages.journalPage("tomorrow"));
+});
+
+test("a draft is added to a day that turned out to exist", () => {
+  const blank = "#+TITLE: 2026-11-09\n";
+  const day = `${blank}* Theirs\n`;
+  assert.equal(joinDraft(day, blank, blank), day);
+  assert.equal(joinDraft(day, `${blank}\n`, blank), day);
+  assert.equal(joinDraft(day, day, blank), day);
+  assert.equal(joinDraft(day, `${blank}* Mine\n`, blank), `${day}* Mine\n`);
+  assert.equal(joinDraft(`${blank}* Theirs`, `${blank}* Mine`, blank), `${day}* Mine`);
+  assert.equal(joinDraft(day, "no title", blank), `${day}no title`);
 });
 
 test("agenda, open todos, backlinks and links", async () => {
@@ -143,7 +155,7 @@ test("the Tauri wrapper sends the command names and camelCase arguments the shel
   await pages.listPages();
   await pages.openPage("n1");
   await pages.journalPage("2026-11-09");
-  await pages.saveJournal("2026-11-09", "s");
+  await pages.createJournal("2026-11-09", "s");
   await pages.savePage("n1", "s");
   await pages.createPage("s");
   await pages.renamePage("n1", "t");
@@ -158,7 +170,7 @@ test("the Tauri wrapper sends the command names and camelCase arguments the shel
     ["list_pages", undefined],
     ["open_page", { noteId: "n1" }],
     ["journal_page", { date: "2026-11-09" }],
-    ["save_journal", { date: "2026-11-09", source: "s" }],
+    ["create_journal", { date: "2026-11-09", source: "s" }],
     ["save_page", { noteId: "n1", source: "s" }],
     ["create_page", { source: "s" }],
     ["rename_page", { noteId: "n1", title: "t" }],

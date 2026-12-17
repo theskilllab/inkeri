@@ -58,12 +58,12 @@ fn a_journal_day_has_one_page() {
     );
 
     let first = store
-        .save_journal("2026-12-16", "#+TITLE: 2026-12-16\n* Morning\n", 10)
+        .create_journal("2026-12-16", "#+TITLE: 2026-12-16\n* Morning\n", 10)
         .unwrap();
     let second = store
-        .save_journal("2026-12-16", "#+TITLE: 2026-12-16\n* Evening\n", 20)
+        .create_journal("2026-12-16", "#+TITLE: 2026-12-16\n* Evening\n", 20)
         .unwrap();
-    assert_eq!(first.note_id, second.note_id);
+    assert_eq!(first, second, "a day that exists is not overwritten");
     assert_eq!(store.journal_page("2026-12-16").unwrap(), Some(second));
     let listed = store.list_pages().unwrap();
     assert_eq!(listed.len(), 1);
@@ -71,7 +71,7 @@ fn a_journal_day_has_one_page() {
     assert_eq!(listed[0].journal_date.as_deref(), Some("2026-12-16"));
 
     for wrong in ["", "yesterday", "2026-13-01", "2026-02-30"] {
-        let error = store.save_journal(wrong, "x", 30).unwrap_err();
+        let error = store.create_journal(wrong, "x", 30).unwrap_err();
         assert!(error.to_string().starts_with("not a date"), "{error}");
     }
 }
