@@ -80,6 +80,107 @@ async function focusEnd() {
   await page.waitForTimeout(80);
 }
 
+/**
+ * A phone: the sidebar lies over the page, and a keyboard covers part of the
+ * screen. No browser here has such a keyboard, so `visualViewport` is played:
+ * as on iOS the page keeps its height, less of it is seen, and what is seen
+ * may have been scrolled down.
+ */
+async function phone() {
+  const small = await browser.newContext({ viewport: { width: 390, height: 780 }, hasTouch: true });
+  const page = await small.newPage();
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await page.addInitScript(() => {
+    const view = Object.assign(new EventTarget(), { scale: 1, offsetTop: 0, offsetLeft: 0, width: 390, height: 780 });
+    Object.defineProperty(window, "visualViewport", { value: view });
+    window.keyboard = (height, offsetTop) => {
+      const resized = view.height !== height;
+      Object.assign(view, { height, offsetTop });
+      if (resized) view.dispatchEvent(new Event("resize"));
+      view.dispatchEvent(new Event("scroll"));
+    };
+  });
+  const text = `#+TITLE: Long\n\n* TODO First\nSCHEDULED: <2020-01-01 Wed>\n${"A line of text.\n\n".repeat(60)}`;
+  await page.goto(`${base}/index.html`);
+  await page.waitForSelector("#editor .odoc");
+  await page.setInputFiles("#page-import-file", { name: "long.org", mimeType: "text/plain", buffer: Buffer.from(text) });
+  await page.waitForFunction(() => document.querySelector("#breadcrumb b").textContent === "Long");
+
+  const isOpen = () => page.evaluate(() => document.querySelector("#app").dataset.drawerOpen === "true");
+  const choose = async (name, selector, shown) => {
+    await page.click("#sidebar-toggle");
+    await page.locator(selector).first().click();
+    await page.waitForFunction((title) => document.querySelector("#breadcrumb b").textContent === title, shown);
+    check(`the sidebar closes after choosing ${name}`, !(await isOpen()));
+  };
+  await choose("Settings", "#settings-button", "Settings");
+  await choose("Settings again", "#settings-button", "Long");
+  await choose("the agenda", "#agenda-full-view", "Agenda");
+  await choose("a page", "#pages-list .page-row", "Long");
+  await choose("a new page", "#new-page", "Untitled");
+  await choose("an agenda entry", "#agenda .agenda-title", "Long");
+  await page.click("#sidebar-toggle");
+  await page.click("#journal-mode");
+  await page.click("#collapse-pages");
+  check("and stays open for its own buttons", await isOpen());
+  await page.click("#collapse-pages");
+  await page.mouse.click(380, 400);
+  check("a tap beside it closes it", !(await isOpen()));
+
+  // What is seen, and where things are in it.
+  const seen = () =>
+    page.evaluate(() => {
+      const { offsetTop: top, height } = window.visualViewport;
+      const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+      const { anchorNode } = window.getSelection();
+      const line = anchorNode instanceof Element ? anchorNode : anchorNode.parentElement;
+      const caret = line.closest(".odoc-p").getBoundingClientRect();
+      const bar = document.querySelector(".selection-bar");
+      return {
+        header: box(".centre-bar").top - top,
+        below: top + height - box(".centre").bottom,
+        caretTop: caret.top - box(".editor-region").top,
+        caretBottom: top + height - caret.bottom,
+        bar: bar.hidden ? null : [bar.getBoundingClientRect().top - top, top + height - bar.getBoundingClientRect().bottom],
+        scrolled: window.scrollY,
+      };
+    });
+  const fits = (at) => at.header === 0 && at.below === 0 && at.caretTop >= 0 && at.caretBottom >= 0;
+  const lines = page.locator(".odoc-p", { hasText: "A line" });
+  // Opening an entry scrolls to its heading.
+  await page.waitForTimeout(600);
+  // The last line that shows now is under the keyboard once it is out.
+  const last = await page.evaluate(() => {
+    const all = [...document.querySelectorAll(".odoc-p")];
+    return all.findLastIndex((line) => line.textContent.startsWith("A line") && line.getBoundingClientRect().bottom < 760);
+  });
+  await page.locator(".odoc-p").nth(last).click();
+  await page.keyboard.press("End");
+  check("the caret is where a keyboard will be", (await seen()).caretBottom < 350, JSON.stringify(await seen()));
+  await page.evaluate(() => window.keyboard(430, 0));
+  let at = await seen();
+  check("a keyboard leaves the top bar and the caret in view", fits(at), JSON.stringify(at));
+  await page.evaluate(() => window.keyboard(430, 350));
+  at = await seen();
+  check("also when the system scrolls the page", fits(at), JSON.stringify(at));
+  await page.keyboard.type(" more");
+  for (let count = 0; count < 12; count += 1) await page.keyboard.press("Enter");
+  await page.keyboard.type("typed");
+  at = await seen();
+  check("and while typing on", fits(at) && at.scrolled === 0, JSON.stringify(at));
+  await page.keyboard.press("Shift+Home");
+  await page.locator(".selection-bar").waitFor();
+  at = await seen();
+  check("the toolbar is above the keyboard", at.bar[0] >= 0 && at.bar[1] >= 0, JSON.stringify(at));
+  if (process.env.SCREENSHOT_PHONE) await page.locator(".toast").waitFor({ state: "detached" });
+  if (process.env.SCREENSHOT_PHONE) await page.screenshot({ path: process.env.SCREENSHOT_PHONE });
+  await page.evaluate(() => window.keyboard(780, 0));
+  at = await seen();
+  check("the app has the whole screen when it goes", at.header === 0 && at.below === 0, JSON.stringify(at));
+  check("the page itself never scrolls", at.scrolled === 0, JSON.stringify([await lines.count(), at]));
+  await small.close();
+}
+
 try {
   await page.goto(`${base}/index.html`);
   await page.waitForSelector("#editor .odoc");
@@ -301,6 +402,41 @@ try {
   await opened("Beds");
   check("the sidebar agenda opens its page", true);
 
+  // The toolbar beside selected text
+  const bar = page.locator(".selection-bar");
+  const barButton = (name) => bar.getByRole("button", { name, exact: true });
+  await page.click("#add-line");
+  await page.keyboard.type("plain turnip");
+  check("no toolbar without a selection", !(await bar.isVisible()));
+  await page.keyboard.press("ControlOrMeta+Shift+ArrowLeft");
+  if (!(await bar.isVisible())) await page.keyboard.press("Alt+Shift+ArrowLeft");
+  await bar.waitFor();
+  const gap = await page.evaluate(() => {
+    const text = window.getSelection().getRangeAt(0).getBoundingClientRect();
+    return text.top - document.querySelector(".selection-bar").getBoundingClientRect().bottom;
+  });
+  check("selected text has a toolbar just above it", gap >= 0 && gap < 20, String(gap));
+  await barButton("Bold").click();
+  check("it formats the text", (await page.locator(".odoc strong, .odoc b", { hasText: "turnip" }).count()) === 1);
+  check("and stays, showing the style", (await barButton("Bold").getAttribute("aria-pressed")) === "true");
+  await barButton("Bold").click();
+  await barButton("Link to the page of this name").click();
+  await page.waitForSelector('.odoc-link[data-target="turnip"]');
+  check("it links to a page by name", true);
+  check("and goes with the selection", !(await bar.isVisible()));
+  await page.keyboard.press("ControlOrMeta+a");
+  await bar.waitFor();
+  check("links need one line", await barButton("Link").isDisabled());
+  await page.keyboard.press("Escape");
+  check("Escape puts it away", !(await bar.isVisible()));
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.mouse.move(0, 0);
+  const word = await page.locator(".odoc-p", { hasText: "plain" }).last().boundingBox();
+  await page.mouse.dblclick(word.x + 12, word.y + word.height / 2);
+  await bar.waitFor();
+  check("a double click brings it up", (await page.evaluate(() => window.getSelection().toString().trim())) === "plain");
+  await saved();
+
   // Leaving the app stores what was just typed, before the autosave timer.
   await page.click("#add-line");
   await page.keyboard.type("last words");
@@ -312,6 +448,8 @@ try {
   check("going to the background saves at once", await page.evaluate(() => window.localStorage.getItem("inkeri:note").includes("last words")));
 
   if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT });
+
+  await phone();
 
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (error) {

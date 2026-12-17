@@ -1,5 +1,6 @@
 import { create } from "./dom";
 import { addDays, todayIso } from "../dates";
+import { visibleArea } from "./viewport";
 
 export type ScheduleKind = "scheduled" | "deadline";
 
@@ -192,8 +193,9 @@ export function openSchedule(options: ScheduleOptions): void {
     popover.style.left = `${left}px`;
     popover.style.top = `${rect.bottom + 8}px`;
     const height = popover.getBoundingClientRect().height;
-    if (rect.bottom + 8 + height > window.innerHeight - 8) {
-      popover.style.top = `${Math.max(8, rect.top - height - 8)}px`;
+    const seen = visibleArea();
+    if (rect.bottom + 8 + height > seen.bottom - 8) {
+      popover.style.top = `${Math.max(seen.top + 8, rect.top - height - 8)}px`;
     }
   }
 
