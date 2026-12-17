@@ -14,10 +14,11 @@ import type { PageDoc, PageKind, PagesApi } from "./pages";
 
 export interface SpaceInfo {
   paired: boolean;
-  /** Give this to another of your devices to pair it. */
-  code: string;
+  /** What this device is called; `null` until it was given a name. */
+  name: string | null;
   /** Your other devices. */
   devices: number;
+  others: { id: string; name: string | null; linked: boolean }[];
   /** How many of them are connected now. */
   linked: number;
   /** Always-on peers: they keep changes for devices that are away. */
@@ -77,8 +78,9 @@ interface Known {
 
 const UNPAIRED: SpaceInfo = {
   paired: false,
-  code: "",
+  name: null,
   devices: 0,
+  others: [],
   linked: 0,
   peers: 0,
   peersLinked: 0,
@@ -112,6 +114,8 @@ export class SpaceSync {
   private readonly pullTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly unsubscribe: () => void;
   private closed = false;
+  /** Ends the wait of a running `join`. */
+  private leaving: (() => void) | null = null;
 
   constructor(link: LiveLink, pages: PagesApi, hooks: SpaceHooks) {
     this.link = link;
@@ -178,8 +182,9 @@ export class SpaceSync {
     const info: SpaceInfo = answer.paired
       ? {
           paired: true,
-          code: String(answer.code ?? ""),
+          name: typeof answer.name === "string" ? answer.name : null,
           devices: Number(answer.devices ?? 0),
+          others: (answer.others as SpaceInfo["others"] | undefined) ?? [],
           linked: Number(answer.linked ?? 0),
           peers: Number(answer.peers ?? 0),
           peersLinked: Number(answer.peers_linked ?? 0),
@@ -192,21 +197,70 @@ export class SpaceSync {
     return listed;
   }
 
-  /** Makes this device a space of its own, ready for another to join. */
-  async start(): Promise<SpaceInfo> {
-    this.takeInfo(await this.ask({ op: "space-start" }));
+  /**
+   * Makes a code that lets one other device ask to be added. This device
+   * becomes a space of its own first if it is not in one.
+   */
+  async offer(name: string): Promise<{ code: string; seconds: number }> {
+    const answer = await this.ask({ op: "pair-offer", name });
     await this.reconcile();
-    return this.info;
+    return { code: String(answer.code), seconds: Number(answer.seconds) };
   }
 
-  /** Pairs this device with the one that showed `code`. */
-  async join(code: string): Promise<SpaceInfo> {
-    this.takeInfo(await this.ask({ op: "space-join", code }));
+  /** The person's answer to a device that asked to be added. */
+  async answer(device: string, allow: boolean): Promise<void> {
+    await this.ask({ op: "pair-answer", device, allow });
+  }
+
+  /** Takes the code back; a device that is asking is turned away. */
+  async shut(): Promise<void> {
+    await this.ask({ op: "pair-shut" });
+  }
+
+  /**
+   * Pairs this device with the one that showed `code`: asks to be let in,
+   * reports the number both devices show, and waits for the answer.
+   */
+  async join(code: string, name: string, onNumber?: (number: string) => void): Promise<SpaceInfo> {
+    let stop = () => {};
+    const done = new Promise<void>((resolve, reject) => {
+      const unsubscribe = this.link.onEvent((event) => {
+        if (event.event === "closed") reject(new Error("the sync service went away"));
+        else if (event.event !== "pair-done") return;
+        else if (event.ok) resolve();
+        else reject(new Error(event.error ?? "the devices were not paired"));
+      });
+      this.leaving = () => reject(new Error("Pairing was cancelled."));
+      stop = () => {
+        unsubscribe();
+        this.leaving = null;
+      };
+    });
+    // Also when the request below fails first.
+    done.catch(() => undefined);
+    try {
+      const asked = await this.ask({ op: "pair-join", code, name });
+      onNumber?.(String(asked.number));
+      await done;
+    } finally {
+      stop();
+    }
     // Pages that were on a list this device left are put on the new one.
     this.bound.clear();
     this.known.clear();
     await this.reconcile();
     return this.info;
+  }
+
+  /** Stops waiting to be let in. */
+  async leave(): Promise<void> {
+    await this.ask({ op: "pair-leave" });
+    this.leaving?.();
+  }
+
+  /** Gives this device a name the others show. */
+  async rename(name: string): Promise<void> {
+    this.takeInfo(await this.ask({ op: "space-name", name }));
   }
 
   /** Starts using the always-on peer that printed `code`. */

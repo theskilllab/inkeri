@@ -43,9 +43,14 @@
 //! | `bind`        | `page`, `doc`                               | as `open`; a note that had a page moves |
 //! | `edit`        | `page`, `base`, `start`, `delete`, `insert` | `own`, `version`, `text` when merged    |
 //! | `stop`        | `page`                                      |                                         |
-//! | `space`       |                                             | `paired`, and when paired: `code`, `devices`, `linked`, `peers`, `peers_linked`, `pages` |
+//! | `space`       |                                             | `paired`, and when paired: `name`, `devices`, `others`, `linked`, `peers`, `peers_linked`, `pages` |
 //! | `space-start` |                                             | as `space`; makes the space if needed   |
-//! | `space-join`  | `code`                                      | as `space`                              |
+//! | `space-name`  | `name`                                      | as `space`; names this device           |
+//! | `pair-offer`  | `name`                                      | `code`, `seconds`; makes the space if needed |
+//! | `pair-answer` | `device`, `allow`                           | lets in the device that asked, or not   |
+//! | `pair-shut`   |                                             | takes the offer back                    |
+//! | `pair-join`   | `code`, `name`                              | `number`; `pair-done` follows           |
+//! | `pair-leave`  |                                             | stops waiting to be let in              |
 //! | `space-add`   | `page`, `kind`, `date`, `source`, `seed`    | as `open`, plus `own`                   |
 //! | `space-adopt` | `page`, `doc`                               | as `open`                               |
 //! | `space-text`  | `doc`                                       | `text`                                  |
@@ -72,6 +77,11 @@
 //! was deleted on another device, and `{"event": "space"}` when the list or
 //! the devices on it changed.
 //!
+//! While adding a device ([`crate::pair`]): `{"event": "pair-ask", "device",
+//! "name", "number"}` when one asks, `{"event": "pair-gone", "device"}` when
+//! it stopped waiting, and on the new device `{"event": "pair-done", "ok",
+//! "error"}`.
+//!
 //! A deleted page stays on the list as a deleted entry, so a device that was
 //! away learns of it. Until the app removes its page, `space` reports the
 //! page under `gone`.
@@ -89,9 +99,13 @@ use tokio::sync::{broadcast, watch};
 use crate::blind::{Client, Keys};
 use crate::net::{Handle, Node, PeerError, Reach};
 use crate::note::{Note, NoteError, parse_version, version_text};
+use crate::pair::{self, Door, clean_name};
 
 /// How long joining waits for the other device to answer and send the note.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long offering a pairing code waits for the relay.
+const ONLINE_WAIT: Duration = Duration::from_secs(5);
 
 /// How often a note with a known device but no link to it retries.
 const RETRY: Duration = Duration::from_secs(3);
@@ -104,6 +118,7 @@ const STORE_DELAY: Duration = Duration::from_millis(400);
 const PAGE_ENTRY: &str = "page:";
 const DEVICE_ENTRY: &str = "device:";
 const PEER_ENTRY: &str = "peer:";
+const NAME_ENTRY: &str = "name:";
 
 /// How long after an edit its changes are left with the always-on peers,
 /// so that a burst of typing is one record and not one per key.
@@ -222,6 +237,11 @@ struct Inner {
     /// two saves of one file would share its temporary file, and the older
     /// content could end up on top.
     disk: Mutex<()>,
+    /// Where new devices ask to be added.
+    door: Door,
+    /// This device waiting to be let in somewhere, while that can still be
+    /// called off.
+    asking: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 /// This device's synced notes. Cloning gives another handle to the same hub.
@@ -281,8 +301,8 @@ fn is_day(date: &str) -> bool {
 }
 
 /// A code is `<device>:<note>`, with `@ip:port,ip:port` after the device
-/// when it cannot be found by id alone. Share codes and pairing codes have
-/// the same shape.
+/// when it cannot be found by id alone. Pairing codes have the same shape
+/// after [`pair::PREFIX`], with a token in the place of the note.
 fn parse_code(code: &str) -> Option<(String, String)> {
     let (remote, doc) = code.trim().rsplit_once(':')?;
     // An address list contains colons too, so the note name is whatever
@@ -517,6 +537,28 @@ impl Inner {
         Ok(())
     }
 
+    /// What the devices on the list call themselves, by device id.
+    fn names(&self) -> HashMap<String, String> {
+        let Some((_, list)) = self.list() else {
+            return HashMap::new();
+        };
+        list.entries()
+            .into_iter()
+            .filter_map(|(key, name)| {
+                Some((key.strip_prefix(NAME_ENTRY)?.to_owned(), clean_name(&name)))
+            })
+            .collect()
+    }
+
+    /// Writes what this device is called onto the list.
+    fn call_self(&self, name: &str) -> Result<(), PeerError> {
+        if let Some((_, list)) = self.list() {
+            let key = format!("{NAME_ENTRY}{}", self.node.id());
+            list.put_entry(&key, &clean_name(name))?;
+        }
+        Ok(())
+    }
+
     /// The always-on peers on the list, as they should be dialled.
     fn own_peers(&self) -> Vec<String> {
         let Some((_, list)) = self.list() else {
@@ -670,12 +712,28 @@ impl Inner {
                 })
             })
             .collect();
+        let names = self.names();
+        let links = list.links();
+        let others: Vec<Value> = self
+            .own_devices()
+            .iter()
+            .filter_map(|remote| parse_remote(remote))
+            .map(|addr| {
+                let id = addr.id.to_string();
+                json!({
+                    "name": names.get(&id),
+                    "linked": links.contains(&addr.id),
+                    "id": id,
+                })
+            })
+            .collect();
         json!({
             "ok": true,
             "paired": true,
-            "code": format!("{}:{}", self.remote_text(), space.id),
-            "devices": self.own_devices().len(),
-            "linked": list.links().len(),
+            "name": names.get(&self.node.id().to_string()),
+            "devices": others.len(),
+            "others": others,
+            "linked": links.len(),
             "peers": self.own_peers().len(),
             "peers_linked": lock(&self.keeping).values().filter(|linked| **linked).count(),
             "pages": pages,
@@ -967,7 +1025,9 @@ impl Hub {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(_) => Kept::new(),
         };
-        let node = Node::spawn_on(reach, key, port).await?;
+        let events = broadcast::channel(256).0;
+        let door = Door::new(events.clone());
+        let node = Node::spawn_with(reach, key, port, Some(door.clone())).await?;
         let inner = Arc::new(Inner {
             node,
             reach,
@@ -977,7 +1037,7 @@ impl Hub {
                 pending: HashMap::new(),
                 space: space.clone(),
             }),
-            events: broadcast::channel(256).0,
+            events,
             dialling: Mutex::default(),
             relink: tokio::sync::Notify::new(),
             tasks: Mutex::default(),
@@ -985,6 +1045,8 @@ impl Hub {
             kept: Mutex::new(kept),
             keeping: Mutex::default(),
             disk: Mutex::default(),
+            door,
+            asking: Mutex::default(),
         });
         if let Some(space) = space {
             inner.hold(&space.id, || Note::seeded(&space.id, ""))?;
@@ -1127,20 +1189,58 @@ impl Hub {
             }
             "space" => Ok(inner.summary()),
             "space-start" => {
-                if inner.list().is_none() {
-                    let id = random_name();
-                    inner.hold(&id, || Note::seeded(&id, "")).map_err(failure)?;
-                    inner.state().space = Some(Space {
-                        id,
-                        remotes: Vec::new(),
-                        gone: Vec::new(),
-                    });
-                    inner.store_space().map_err(failure)?;
-                    inner.announce().map_err(failure)?;
-                }
+                self.start_space()?;
                 Ok(inner.summary())
             }
-            "space-join" => self.pair(text_field(request, "code")?).await,
+            "space-name" => {
+                inner
+                    .call_self(text_field(request, "name")?)
+                    .map_err(failure)?;
+                Ok(inner.summary())
+            }
+            "pair-offer" => {
+                self.start_space()?;
+                inner
+                    .call_self(text_field(request, "name")?)
+                    .map_err(failure)?;
+                if inner.reach == Reach::Internet {
+                    // The code names this device by id alone, so it has to
+                    // be known to the relay. Without one, a device nearby
+                    // may still get through.
+                    let _ = tokio::time::timeout(ONLINE_WAIT, inner.node.online()).await;
+                }
+                let token = inner.door.offer();
+                Ok(json!({
+                    "ok": true,
+                    "code": format!("{}{}:{token}", pair::PREFIX, inner.remote_text()),
+                    "seconds": pair::OFFER_TIME.as_secs(),
+                }))
+            }
+            "pair-answer" => {
+                let device = text_field(request, "device")?;
+                let allow = request.get("allow").and_then(Value::as_bool) == Some(true);
+                let (space, _) = inner
+                    .list()
+                    .ok_or_else(|| failure("this device is not paired"))?;
+                if !inner.door.answer(device, allow.then_some(space.id)) {
+                    return Err(failure("that device is no longer waiting"));
+                }
+                Ok(json!({ "ok": true }))
+            }
+            "pair-shut" => {
+                inner.door.shut();
+                Ok(json!({ "ok": true }))
+            }
+            "pair-join" => {
+                self.ask_in(text_field(request, "code")?, text_field(request, "name")?)
+                    .await
+            }
+            "pair-leave" => {
+                if let Some(asking) = lock(&inner.asking).take() {
+                    asking.abort();
+                }
+                Ok(json!({ "ok": true }))
+            }
             "space-peer-add" => {
                 let (remote, invite) = parse_code(text_field(request, "code")?)
                     .ok_or_else(|| failure("that is not an always-on peer's code"))?;
@@ -1317,17 +1417,76 @@ impl Hub {
         }
     }
 
-    /// Pairs this device into the space a pairing code names.
-    async fn pair(&self, code: &str) -> Result<Value, Value> {
+    /// Makes this device a space of its own unless it is in one.
+    fn start_space(&self) -> Result<(), Value> {
         let inner = &self.inner;
-        let (remote, id) = parse_code(code).ok_or_else(|| failure("that is not a pairing code"))?;
+        if inner.list().is_none() {
+            let id = random_name();
+            inner.hold(&id, || Note::seeded(&id, "")).map_err(failure)?;
+            inner.state().space = Some(Space {
+                id,
+                remotes: Vec::new(),
+                gone: Vec::new(),
+            });
+            inner.store_space().map_err(failure)?;
+            inner.announce().map_err(failure)?;
+        }
+        Ok(())
+    }
+
+    /// Uses a pairing code: asks the device that showed it to be let in.
+    /// Answers with the number to compare; `pair-done` tells the outcome.
+    async fn ask_in(&self, code: &str, name: &str) -> Result<Value, Value> {
+        let inner = &self.inner;
+        let (remote, token) = code
+            .trim()
+            .strip_prefix(pair::PREFIX)
+            .and_then(parse_code)
+            .ok_or_else(|| failure("that is not a pairing code"))?;
         let addr = parse_remote(&remote).ok_or_else(|| failure("bad device address"))?;
         if addr.id == inner.node.id() {
             return Err(failure("that code is from this device"));
         }
+        if !inner.own_devices().is_empty() {
+            return Err(failure("this device is already paired with other devices"));
+        }
+        let ask = pair::ask(inner.node.endpoint(), addr, &token, name);
+        let waiting = tokio::time::timeout(JOIN_TIMEOUT, ask)
+            .await
+            .map_err(|_| failure("the other device did not answer; is it showing this code?"))?
+            .map_err(failure)?;
+        let number = waiting.number.clone();
+        let hub = self.clone();
+        let name = name.to_owned();
+        let task = tokio::spawn(async move {
+            let outcome = waiting.outcome().await;
+            // Let in or not: there is nothing left to call off.
+            lock(&hub.inner.asking).take();
+            let outcome = match outcome {
+                Ok(space) if plain_name(&space) => hub.enter(&remote, space).await,
+                Ok(_) => Err(failure("the other device sent a bad answer")),
+                Err(error) => Err(failure(error)),
+            };
+            let done = match outcome.and_then(|()| hub.inner.call_self(&name).map_err(failure)) {
+                Ok(()) => json!({ "event": "pair-done", "ok": true }),
+                Err(error) => json!({ "event": "pair-done", "ok": false, "error": error["error"] }),
+            };
+            hub.inner.emit(done);
+        });
+        if let Some(earlier) = lock(&inner.asking).replace(task.abort_handle()) {
+            earlier.abort();
+        }
+        Ok(json!({ "ok": true, "number": number }))
+    }
+
+    /// Moves this device into the space `id`, which the device `remote` is
+    /// in.
+    async fn enter(&self, remote: &str, id: String) -> Result<(), Value> {
+        let inner = &self.inner;
+        let addr = parse_remote(remote).ok_or_else(|| failure("bad device address"))?;
         if let Some((space, _)) = inner.list() {
             if space.id == id {
-                return Ok(inner.summary());
+                return Ok(());
             }
             if !inner.own_devices().is_empty() {
                 return Err(failure("this device is already paired with other devices"));
@@ -1355,7 +1514,7 @@ impl Hub {
         let list = inner.hold(&id, || Note::seeded(&id, "")).map_err(failure)?;
         inner.state().space = Some(Space {
             id: id.clone(),
-            remotes: vec![remote],
+            remotes: vec![remote.to_owned()],
             gone: Vec::new(),
         });
         let me = format!("{DEVICE_ENTRY}{}", inner.node.id());
@@ -1379,7 +1538,7 @@ impl Hub {
                 inner.store_space().map_err(failure)?;
                 inner.announce().map_err(failure)?;
                 inner.scan();
-                Ok(inner.summary())
+                Ok(())
             }
             outcome => {
                 inner.state().space = None;
@@ -1856,10 +2015,48 @@ mod tests {
 
     const SEED: &str = "#+TITLE: Monday, November 30\n\n";
 
+    /// The next event of that name.
+    async fn event(events: &mut broadcast::Receiver<Value>, name: &str) -> Value {
+        let wait = async {
+            loop {
+                if let Ok(event) = events.recv().await
+                    && event["event"] == name
+                {
+                    return event;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(15), wait)
+            .await
+            .unwrap_or_else(|_| panic!("no {name} event"))
+    }
+
+    /// `b` asks `a` to be let in, and the person on `a` answers.
+    async fn knock(a: &Hub, b: &Hub, allow: bool) -> Value {
+        let mut on_a = a.events();
+        let mut on_b = b.events();
+        let offer = ask(a, json!({ "op": "pair-offer", "name": "Desk" })).await;
+        let asked = ask(
+            b,
+            json!({ "op": "pair-join", "code": offer["code"], "name": "Pocket" }),
+        )
+        .await;
+        let shown = event(&mut on_a, "pair-ask").await;
+        assert_eq!(shown["name"], "Pocket");
+        assert_eq!(shown["number"], asked["number"], "both show one number");
+        assert_eq!(shown["device"], b.id().to_string());
+        ask(
+            a,
+            json!({ "op": "pair-answer", "device": shown["device"], "allow": allow }),
+        )
+        .await;
+        event(&mut on_b, "pair-done").await
+    }
+
     async fn pair(a: &Hub, b: &Hub) {
-        let started = ask(a, json!({ "op": "space-start" })).await;
-        let joined = ask(b, json!({ "op": "space-join", "code": started["code"] })).await;
-        assert_eq!(joined["paired"], true);
+        let done = knock(a, b, true).await;
+        assert_eq!(done["ok"], true, "{done}");
+        assert_eq!(ask(b, json!({ "op": "space" })).await["paired"], true);
     }
 
     fn docs(summary: &Value, kind: &str) -> Vec<String> {
@@ -2099,8 +2296,7 @@ mod tests {
         )
         .await;
         // c uses b's code, not a's.
-        let code = ask(&b, json!({ "op": "space" })).await["code"].clone();
-        ask(&c, json!({ "op": "space-join", "code": code })).await;
+        pair(&b, &c).await;
         let found = listed(&c, "page", 1).await;
         doc_text(&c, &found[0], "#+TITLE: Plans\n").await;
         // Every device comes to know the other two.
@@ -2174,16 +2370,19 @@ mod tests {
             .handle(&json!({ "op": "space-add", "page": "p", "kind": "page", "source": "" }))
             .await;
         assert_eq!(answer["ok"], false);
-        let started = ask(&a, json!({ "op": "space-start" })).await;
+        ask(&a, json!({ "op": "space-start" })).await;
+        let space = a.inner.list().unwrap().0.id;
+        let started = ask(&a, json!({ "op": "pair-offer", "name": "a" })).await;
         // Starting again changes nothing.
-        assert_eq!(
-            ask(&a, json!({ "op": "space-start" })).await["code"],
-            started["code"]
-        );
+        assert_eq!(a.inner.list().unwrap().0.id, space);
+        // The secret is not in anything the app is told.
+        let summary = ask(&a, json!({ "op": "space" })).await;
+        assert!(!format!("{started}{summary}").contains(&space));
         // A device cannot pair with itself, and a journal needs its day.
         for request in [
-            json!({ "op": "space-join", "code": started["code"] }),
-            json!({ "op": "space-join", "code": "nonsense" }),
+            json!({ "op": "pair-join", "code": started["code"], "name": "a" }),
+            json!({ "op": "pair-join", "code": "nonsense", "name": "a" }),
+            json!({ "op": "pair-answer", "device": b.id().to_string(), "allow": true }),
             json!({ "op": "space-add", "page": "p", "kind": "journal", "source": "" }),
             json!({ "op": "space-add", "page": "p", "kind": "journal", "date": "../x", "source": "" }),
             json!({ "op": "space-adopt", "page": "p", "doc": "unknown" }),
@@ -2211,18 +2410,62 @@ mod tests {
             json!({ "op": "space-add", "page": "q", "kind": "page", "source": "* Mine\n" }),
         )
         .await;
-        ask(&b, json!({ "op": "space-join", "code": started["code"] })).await;
+        pair(&a, &b).await;
         assert_eq!(
             b.handle(&json!({ "op": "open", "page": "q" })).await,
             json!({ "ok": true, "live": false })
         );
         assert_eq!(listed(&b, "page", 1).await.len(), 1);
         // Once paired with another device, a different space is refused.
-        let other = ask(&c, json!({ "op": "space-start" })).await;
+        let other = ask(&c, json!({ "op": "pair-offer", "name": "c" })).await;
         let answer = b
-            .handle(&json!({ "op": "space-join", "code": other["code"] }))
+            .handle(&json!({ "op": "pair-join", "code": other["code"], "name": "b" }))
             .await;
         assert_eq!(answer["ok"], false);
+        a.shutdown().await;
+        b.shutdown().await;
+        c.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_device_gets_in_only_when_the_person_says_so() {
+        let a = Hub::start(scratch("a"), Reach::Direct).await.unwrap();
+        let b = Hub::start(scratch("b"), Reach::Direct).await.unwrap();
+        let c = Hub::start(scratch("c"), Reach::Direct).await.unwrap();
+        let done = knock(&a, &b, false).await;
+        assert_eq!(done["ok"], false);
+        assert_eq!(ask(&b, json!({ "op": "space" })).await["paired"], false);
+        assert_eq!(ask(&a, json!({ "op": "space" })).await["devices"], 0);
+
+        // A code works for the first device that uses it and no other.
+        let offer = ask(&a, json!({ "op": "pair-offer", "name": "Desk" })).await;
+        let mut on_a = a.events();
+        let join = json!({ "op": "pair-join", "code": offer["code"], "name": "x" });
+        ask(&b, join.clone()).await;
+        assert_eq!(c.handle(&join).await["ok"], false);
+
+        // A device that stops waiting is not let in afterwards.
+        ask(&b, json!({ "op": "pair-leave" })).await;
+        let gone = event(&mut on_a, "pair-gone").await;
+        let late = json!({ "op": "pair-answer", "device": gone["device"], "allow": true });
+        assert_eq!(a.handle(&late).await["ok"], false);
+
+        // Let in after all, each knows the other by name.
+        pair(&a, &b).await;
+        for (hub, me, other) in [(&a, "Desk", "Pocket"), (&b, "Pocket", "Desk")] {
+            let wait = async {
+                loop {
+                    let summary = ask(hub, json!({ "op": "space" })).await;
+                    if summary["name"] == me && summary["others"][0]["name"] == other {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(10), wait)
+                .await
+                .expect("the devices know each other by name");
+        }
         a.shutdown().await;
         b.shutdown().await;
         c.shutdown().await;
@@ -2459,8 +2702,7 @@ mod tests {
         let b_directory = scratch("b");
         let b = Hub::start(&b_directory, Reach::Direct).await.unwrap();
         pair(&a, &keeper).await;
-        let code = ask(&a, json!({ "op": "space" })).await["code"].clone();
-        ask(&b, json!({ "op": "space-join", "code": code })).await;
+        pair(&a, &b).await;
         // Everyone knows everyone, then b goes away.
         let wait = async {
             for hub in [&a, &keeper, &b] {
@@ -2589,13 +2831,7 @@ mod tests {
         let b_directory = scratch("b");
         let b = Hub::start(&b_directory, Reach::Direct).await.unwrap();
         pair(&a, &b).await;
-        let space = ask(&a, json!({ "op": "space" })).await["code"]
-            .as_str()
-            .unwrap()
-            .rsplit_once(':')
-            .unwrap()
-            .1
-            .to_owned();
+        let space = a.inner.list().unwrap().0.id;
         // One device is given the peer's code; the other learns of the peer
         // from the list.
         let added = ask(&a, json!({ "op": "space-peer-add", "code": keeper.code() })).await;
@@ -2757,8 +2993,7 @@ mod tests {
         let b = Hub::start(scratch("b"), Reach::Direct).await.unwrap();
         let c = Hub::start(scratch("c"), Reach::Direct).await.unwrap();
         pair(&a, &b).await;
-        let code = ask(&a, json!({ "op": "space" })).await["code"].clone();
-        ask(&c, json!({ "op": "space-join", "code": code })).await;
+        pair(&a, &c).await;
         for hub in [&a, &b, &c] {
             summary_has(hub, "devices", 2).await;
         }

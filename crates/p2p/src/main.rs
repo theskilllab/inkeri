@@ -137,7 +137,7 @@ async fn peer(arguments: &[String]) -> Result<(), Failure> {
     if options.reach == Reach::Internet {
         keeper.online().await;
     }
-    println!("To use it, open Live on one of your paired devices and enter this code");
+    println!("To use it, open Settings, Devices on one of your paired devices and enter this code");
     println!("under \"Always-on peer\":");
     println!("  {}", keeper.code());
     println!("Anyone with this code can store notes here. Nobody, this peer included,");

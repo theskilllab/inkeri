@@ -3026,3 +3026,142 @@ dialog.prompt-dialog {
     gap: 0;
   }
 }
+
+/* Settings → Devices */
+
+.devices-control {
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.devices-field {
+  display: flex;
+  flex: 1 1 220px;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.devices-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--surface, #fff);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-ui);
+}
+
+.devices-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s5) 0;
+  border-bottom: 1px solid var(--line);
+  text-align: center;
+}
+
+.devices-card .devices-field {
+  flex: none;
+  width: min(100%, 340px);
+}
+
+.devices-say {
+  margin: 0;
+  color: var(--ink);
+}
+
+.devices-card .settings-row-help {
+  margin: 0;
+}
+
+.devices-qr {
+  width: min(100%, 240px);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+.devices-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.devices-number {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 2rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.devices-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s2);
+}
+
+.devices-state {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+.devices-state[data-linked="true"] {
+  color: var(--kw-done-fg, #1f6334);
+}
+
+@container (max-width: 639px) {
+  .devices .settings-row {
+    flex-direction: column;
+  }
+
+  .devices .settings-row-control {
+    justify-content: flex-start;
+    flex-basis: auto;
+    width: 100%;
+  }
+}
+
+/* The camera runs behind the page while a code is scanned. */
+
+html[data-scanning],
+html[data-scanning] body {
+  background: transparent !important;
+}
+
+html[data-scanning] body > :not(.scan-view) {
+  visibility: hidden !important;
+}
+
+.scan-view {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s5);
+  padding: var(--s5);
+}
+
+.scan-say {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r);
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
+  text-align: center;
+}
+
+.scan-frame {
+  width: min(70vw, 280px);
+  aspect-ratio: 1;
+  border: 3px solid #fff;
+  border-radius: 16px;
+}

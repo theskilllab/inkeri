@@ -28,3 +28,7 @@ tauri-plugin-opener = "2"
 # The save panel. An iPad has none; exports go to the app's folder there.
 [target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
 tauri-plugin-dialog = "2"
+
+# The camera, to scan the code another device shows when pairing.
+[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
+tauri-plugin-barcode-scanner = "2"

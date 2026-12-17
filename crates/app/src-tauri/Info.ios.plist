@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Added to the iPad app only: the Files app shows its Documents folder,
-     which is where exports go. The notes are kept elsewhere. -->
+     which is where exports go. The notes are kept elsewhere. The camera is
+     used for nothing but the code another device shows when pairing. -->
 <plist version="1.0">
 <dict>
+  <key>NSCameraUsageDescription</key>
+  <string>Inkeri uses the camera to scan the code on your other device when you pair the two.</string>
   <key>UIFileSharingEnabled</key>
   <true/>
   <key>LSSupportsOpeningDocumentsInPlace</key>

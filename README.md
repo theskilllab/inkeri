@@ -18,7 +18,7 @@ server, and you can edit a page together with someone else.
 - **Pages:** a journal page per day, ordinary pages in folders, search, links
   between pages, an agenda of dated headings, and import and export of all pages
   as a zip of `.org` files.
-- **Sync between your devices:** pair two devices once and every page follows.
+- **Sync between your devices:** scan a code once and every page follows.
   Edits made at the same time, or while offline, merge.
 - **Shared pages:** give someone a code and edit a page together, live.
 - **Always-on peer:** a small service you can host so that devices sync even
@@ -61,22 +61,24 @@ at `http://127.0.0.1:1420/?live=4456`.
 ## Sync
 
 Devices talk to each other directly using [iroh](https://iroh.computer) and
-merge edits with [Automerge](https://automerge.org). The **Live** button in the
-page header is the way in.
+merge edits with [Automerge](https://automerge.org).
 
-- **My devices.** One device shows a pairing code, the other enters it. From then
-  on every page and journal day syncs both ways, new pages included. Journal days
-  match by date; a day written on both devices before they met becomes one page
-  holding both texts.
-- **Other people.** An ordinary page can be shared by code and edited by both
-  sides at once. A journal day cannot be shared; the panel offers to copy the day
-  to an ordinary page instead.
+- **My devices,** under Settings → Devices. One device shows a QR code, and the
+  other scans or pastes it. Both show the same number, and you confirm on the
+  first one. The code works once, for five minutes. From then on every page and
+  journal day syncs both ways, new pages included. Journal days match by date; a
+  day written on both devices before they met becomes one page holding both
+  texts.
+- **Other people,** with the **Live** button in the page header. An ordinary
+  page can be shared by code and edited by both sides at once. A journal day
+  cannot be shared; the panel offers to copy the day to an ordinary page
+  instead.
 
 By default a device is found through the public relays run by n0, the makers of
 iroh. They pass on encrypted traffic when two devices can't connect directly.
 `serve --lan` uses no relay and works on the local network only; there, a
 restarted service gets a new address unless you fix one with `--udp-port`, so
-paired devices that both restart need the pairing code again.
+paired devices that both restart have to be paired again.
 
 ### Host an always-on peer
 
@@ -91,8 +93,8 @@ docker compose up -d
 docker compose logs                                         # prints the peer's code
 ```
 
-Enter the code it prints under **Always-on peer** in the Live panel of one paired
-device. The others learn of it by themselves. Anyone who has that code can store
+Enter the code it prints under **Always-on peer** in Settings → Devices on one
+paired device. The others learn of it by themselves. Anyone who has that code can store
 notes on the peer, so treat it like a password for the peer's disk; it gives no
 access to anyone's notes.
 
@@ -105,8 +107,9 @@ how large and frequent their changes are, and which device sent them; not text,
 titles, dates or page names.
 
 On your own devices notes are plain files. Codes are the only access control:
-anyone with a share code can read and edit that page, and a device with the
-pairing code gets everything. A removed device keeps the secret it already has.
+anyone with a share code can read and edit that page. A pairing code gives
+nothing until you confirm the device that used it; a device you let in gets
+everything. A removed device keeps the secret it already has.
 
 ## Repository layout
 

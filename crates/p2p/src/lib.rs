@@ -16,13 +16,16 @@
 //! it, encrypted with a key it never has, so that devices which are not
 //! online together still sync (the `peer` command).
 //!
+//! [`pair`] adds a device to one's own with a code that works once.
+//!
 //! This is a spike. Between devices, notes are protected by iroh's transport
-//! encryption; on an always-on peer, by the devices' own key. A code is the
-//! only access control: anyone who has a share code, or a device's id for
+//! encryption; on an always-on peer, by the devices' own key. A share code
+//! is the only access control of a page: anyone who has one, or a device's id for
 //! the file tool, can read and edit.
 
 pub mod blind;
 pub mod live;
 pub mod net;
 pub mod note;
+pub mod pair;
 pub mod ws;
