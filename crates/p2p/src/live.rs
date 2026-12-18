@@ -65,7 +65,7 @@
 //! | `sync-offline`| `offline`                                   | as `space`; stops or goes on syncing, also after a restart |
 //! | `sync-relay`  | `address`                                   | as `space`; uses this relay, or the public ones when empty |
 //!
-//! | `here`        | `page`, `version`, `at`, `editing`          | tells who syncs the page that it is open here; `at` is where the caret is, if anywhere |
+//! | `here`        | `page`, `version`, `at`, `anchor`, `editing` | tells who syncs the page that it is open here; `at` is where the caret is, if anywhere, and `anchor` where a selection starts |
 //! | `away`        |                                             | no page is open here                    |
 //! | `visitors`    |                                             | `pages`, as in the event `here`         |
 //! | `person-name` | `name`                                      | as `space`; what other people are told this person is called |
@@ -97,7 +97,8 @@
 //! `{"event": "here", "pages"}` when another device opened a page, left it, or
 //! moved its caret: for each page others are on, the note's `version` and
 //! `visitors`, each with `device`, `name`, `own` (one of this person's own
-//! devices), `editing`, and `at`, where its caret is in that version.
+//! devices), `editing`, and `at`, where its caret is in that version, with
+//! `anchor` when it selected text from there.
 //!
 //! `{"event": "changed", "page", "version"}` when a synced page changed,
 //! `{"event": "peers", "page", "peers"}` when a device started or stopped
@@ -732,6 +733,7 @@ impl Inner {
                         "own": own,
                         "editing": here.editing,
                         "at": here.place.and_then(|place| handle.find_place(&place)),
+                        "anchor": here.anchor.and_then(|place| handle.find_place(&place)),
                     })
                 })
                 .collect();
@@ -1644,14 +1646,17 @@ impl Hub {
                 let (binding, handle) = inner
                     .bound(page)
                     .ok_or_else(|| failure("this page is not synced"))?;
-                let at = match request.get("at") {
-                    None | Some(Value::Null) => None,
-                    Some(_) => Some(count_field(request, "at")?),
+                let place = |name: &str| match request.get(name) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(_) => count_field(request, name).map(|at| handle.place_at(&version, at)),
                 };
+                let at = place("at")?;
                 let here = Here {
                     name: inner.person(),
                     editing: request["editing"].as_bool().unwrap_or(false),
-                    place: at.and_then(|at| handle.place_at(&version, at)),
+                    // A selection is from somewhere to the caret.
+                    anchor: if at.is_some() { place("anchor")? } else { None },
+                    place: at,
                 };
                 let later = Arc::downgrade(inner);
                 let task = tokio::spawn(async move {
@@ -2550,6 +2555,15 @@ mod tests {
         assert_eq!(seen["own"], false);
         assert_eq!(seen["editing"], true);
         assert_eq!(seen["device"], b.id().to_string());
+        assert_eq!(seen["anchor"], Value::Null);
+        // What is selected is told from its start to the caret, typing or not.
+        let here = json!({
+            "op": "here", "page": "theirs", "version": opened["version"],
+            "at": 8, "anchor": 2, "editing": false,
+        });
+        assert_eq!(ask(&b, here).await["ok"], true);
+        let seen = visited(&a, "mine", |one| one["anchor"] == 2).await;
+        assert_eq!((&seen["at"], &seen["editing"]), (&json!(8), &json!(false)));
 
         // Text added above moves the caret along, and the app hears of it.
         let opened = ask(&a, json!({ "op": "open", "page": "mine" })).await;

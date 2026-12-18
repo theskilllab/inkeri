@@ -142,6 +142,28 @@ async function folders() {
   await own.close();
 }
 
+/** A finger on the screen, as the page is told of it. */
+function touched(page, type, x, y = 400) {
+  return page.evaluate(([name, clientX, clientY]) => {
+    const target = document.elementFromPoint(Math.max(clientX, 1), clientY) ?? document.body;
+    // Not a TouchEvent: a browser on a desktop may not have them to make.
+    const touch = { identifier: 1, target, clientX, clientY };
+    const event = new Event(name, { bubbles: true });
+    Object.defineProperty(event, "touches", { value: name === "touchend" ? [] : [touch] });
+    Object.defineProperty(event, "changedTouches", { value: [touch] });
+    target.dispatchEvent(event);
+  }, [type, x, y]);
+}
+
+/** A finger put down at `from` and moved to `to`, still down. */
+async function swiped(page, from, to, y = 400) {
+  await touched(page, "touchstart", from, y);
+  for (let step = 1; step <= 6; step += 1) {
+    await touched(page, "touchmove", from + ((to - from) * step) / 6, y);
+    await page.waitForTimeout(16);
+  }
+}
+
 /** An iPad held upright: the sidebar comes over the note. */
 async function tablet() {
   const upright = await browser.newContext({ viewport: { width: 820, height: 1100 }, hasTouch: true });
@@ -159,6 +181,15 @@ async function tablet() {
   await page.click("#sidebar-toggle");
   await page.mouse.click(700, 600);
   check("so does a touch beside it", !(await shown()));
+  await swiped(page, 10, 120);
+  await touched(page, "touchend", 120);
+  check("a finger from the left edge brings it in", await shown());
+  await swiped(page, 200, 80);
+  await touched(page, "touchend", 80);
+  check("and one to the left on it puts it away", !(await shown()));
+  await swiped(page, 300, 500);
+  await touched(page, "touchend", 500);
+  check("one in the note does nothing", !(await shown()));
   await page.click("#sidebar-toggle");
   await page.click("#journal-today");
   await page.waitForFunction(() => document.querySelector("#sidebar").getClientRects().length === 0);
@@ -243,6 +274,40 @@ async function phone() {
   await shows("a phone shows only the note", "note,back");
   await back();
   await shows("Back leads to the pages", "Pages,bar");
+  check("with the list coming in from its side", (await page.getAttribute("#app", "data-move")) === "back");
+  // The same with a finger from the left edge, the note under it.
+  await page.locator("#pages-list .page-row").first().click();
+  check("and a note from the other", (await page.getAttribute("#app", "data-move")) === "forward");
+  const finger = (type, x, y) => touched(page, type, x, y);
+  const swipe = (from, to, y) => swiped(page, from, to, y);
+  await swipe(8, 150);
+  const dragged = await page.evaluate(() => ({
+    note: Math.round(document.querySelector(".centre").getBoundingClientRect().left),
+    list: Boolean(document.querySelector("#pages-list")?.getClientRects().length),
+  }));
+  check("a finger from the left edge moves the note off the list", dragged.note === 142 && dragged.list, JSON.stringify(dragged));
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/phone-swipe.png` });
+  await finger("touchmove", 100);
+  await finger("touchend", 100);
+  await page.waitForTimeout(400);
+  await shows("let go early, the note stays", "note,back");
+  await swipe(8, 260);
+  await finger("touchend", 260);
+  await page.waitForTimeout(400);
+  await shows("and far enough, it goes back to the pages", "Pages,bar");
+  check("with nothing left of the move", await page.evaluate(() => {
+    const { style } = document.querySelector(".centre");
+    const { under, sliding } = document.querySelector("#app").dataset;
+    return style.transform === "" && under === undefined && sliding === undefined;
+  }));
+  await swipe(120, 300);
+  await finger("touchend", 300);
+  await page.locator("#pages-list .page-row").first().click();
+  await swipe(120, 300);
+  await finger("touchend", 300);
+  await page.waitForTimeout(300);
+  await shows("a swipe from the middle is not one", "note,back");
+  await back();
   await page.locator("#pages-list .page-row").first().click();
   await title("Long");
   await page.waitForSelector("#editor .odoc", { state: "visible" });
@@ -296,6 +361,8 @@ async function phone() {
   await page.waitForSelector("#editor .odoc", { state: "visible" });
   const edge = () =>
     page.evaluate(() => Math.round(window.innerHeight - document.querySelector("#format-bar").getBoundingClientRect().bottom));
+  // Once it has come in from the side.
+  await page.waitForTimeout(300);
   const inside = await page.evaluate(() =>
     [...document.querySelectorAll(".odoc-planning, .odoc-chip, .odoc-h")].every((node) => node.getBoundingClientRect().right <= innerWidth),
   );
@@ -648,9 +715,25 @@ try {
   check("closing a dialog keeps the caret", await page.evaluate(() => document.querySelector(".ProseMirror").innerText.trim().endsWith("the heap here")));
   await saved();
   await page.locator('.odoc-link[data-target="Compost"]').click({ modifiers: ["ControlOrMeta"] });
-  await page.locator(".toast-action", { hasText: "Create it" }).click();
   await opened("Compost");
-  check("a link to a missing page offers to make it", true);
+  check("following a link to a page that is not there makes it", true);
+  // A link that is typed makes its page when the last bracket is there, and
+  // the page being written stays open.
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("Feed with [[Nettle te");
+  await page.waitForTimeout(300);
+  const before = await page.locator("#pages-list .page-row", { hasText: "Nettle" }).count();
+  await page.keyboard.type("a]] in May");
+  await page.locator("#pages-list .page-row", { hasText: "Nettle tea" }).waitFor({ timeout: 5000 });
+  const rows = await page.locator("#pages-list .page-row", { hasText: "Nettle" }).count();
+  check("a link that is typed makes its page, once", before === 0 && rows === 1, `${before} ${rows}`);
+  check("and the page it is typed in stays open", (await page.textContent("#breadcrumb b")) === "Compost" &&
+    (await page.evaluate(() => document.querySelector(".ProseMirror").innerText.includes("in May"))),
+    JSON.stringify([await page.textContent("#breadcrumb b"), await page.evaluate(() => document.querySelector(".ProseMirror").innerText)]));
+  await saved();
+  await page.locator(".toast-action", { hasText: "Open" }).click();
+  await opened("Nettle tea");
+
 
   // Search
   await page.keyboard.press("ControlOrMeta+k");

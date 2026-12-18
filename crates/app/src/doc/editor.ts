@@ -40,6 +40,8 @@ import { moveStamp } from "../dates";
 import { FLUSH, caretPosition, caretPlace, renderNodes, setSource, sourceOf, syncKey, syncPlugin } from "./sync";
 import type { Bridge, Caret, Keywords } from "./sync";
 import { herePlugin, isMetadata, trailPlugin } from "./trail";
+import { LinkWatch } from "./links";
+import { visibleArea } from "../ui/viewport";
 import { showVisitors, visitorsPlugin } from "./visitors";
 import type { RemoteCaret } from "./visitors";
 
@@ -84,6 +86,8 @@ export interface DocEditorOptions {
   onStamp?: (request: StampRequest) => void;
   /** A link was followed: Ctrl/⌘-click, or a tap. */
   onOpenLink?: (target: string) => void;
+  /** Links to pages were written; see `links.ts`. */
+  onNewLinks?: (targets: string[]) => void;
   /** "Copy" on a source block. */
   onCopyBlock?: (text: string) => void;
 }
@@ -128,10 +132,10 @@ export interface DocEditor {
   /** Sets or clears one date on the planning line of a heading. */
   setPlanning(position: number, kind: PlanningKind, date: string | null): void;
   focus(where?: "start" | "end"): void;
-  /** Where the caret is in `getText()`, in UTF-16 units. */
-  caretOffset(): number | null;
-  /** Draws other people's carets, each at an offset in `getText()`. */
-  setVisitors(carets: (Omit<RemoteCaret, "position"> & { at: number })[]): void;
+  /** Where the selection starts and its caret is in `getText()`, in UTF-16 units. */
+  selectionOffsets(): { anchor: number; head: number } | null;
+  /** Draws other people's carets and selections, at offsets in `getText()`. */
+  setVisitors(carets: (Omit<RemoteCaret, "position" | "from"> & { at: number; anchor: number })[]): void;
   /** Scrolls to the caret if it is out of view. */
   revealCaret(): void;
   /** Moves the caret to the `index`-th heading; returns its element. */
@@ -461,7 +465,10 @@ export function createDocEditor(
 
   let last = initial;
   let lastHeading: number | null | undefined;
+  const links = new LinkWatch(editor.state.doc);
   editor.on("transaction", ({ editor: current, transaction }) => {
+    const written = links.saw(transaction, current.state);
+    if (written.length > 0) options.onNewLinks?.(written);
     const text = sourceOf(current.state);
     if (text !== last) {
       last = text;
@@ -519,14 +526,18 @@ export function createDocEditor(
       }
       live.commands.focus(where);
     },
-    caretOffset: () => {
+    selectionOffsets: () => {
       const state = live.state;
       if (syncKey.getState(state)?.stale) return null;
-      const caret = caretPlace(state.selection.$head);
-      if (!caret) return null;
+      const head = caretPlace(state.selection.$head);
+      const anchor = state.selection.empty ? head : caretPlace(state.selection.$anchor);
+      if (!head || !anchor) return null;
       const source = sourceOf(state);
-      const [offset] = places({ source, carets: [caret] }).offsets;
-      return offset == null ? null : offset + (crlf ? lines(source.slice(0, offset)) : 0);
+      const found = places({ source, carets: [anchor, head] }).offsets;
+      const [from, to] = found.map((offset) =>
+        offset == null ? null : offset + (crlf ? lines(source.slice(0, offset)) : 0),
+      );
+      return from == null || to == null ? null : { anchor: from, head: to };
     },
     setVisitors: (carets) => {
       const state = live.state;
@@ -534,13 +545,17 @@ export function createDocEditor(
       if (carets.length > 0 && syncKey.getState(state)?.stale) return;
       const source = sourceOf(state);
       const written = crlf ? outbound(source) : "";
-      const offsets = carets.map(({ at }) => (crlf ? at - lines(written.slice(0, at)) : at));
+      const offsets = carets
+        .flatMap(({ at, anchor }) => [at, anchor])
+        .map((at) => (crlf ? at - lines(written.slice(0, at)) : at));
       const found = carets.length > 0 ? places({ source, offsets }).carets : [];
       const tr = showVisitors(
         state,
-        carets.flatMap(({ at: _, ...caret }, index) => {
-          const place = found[index];
-          return place ? [{ ...caret, position: caretPosition(state.doc, place) }] : [];
+        carets.flatMap(({ at: _, anchor: __, ...caret }, index) => {
+          const [place, start] = [found[2 * index], found[2 * index + 1]];
+          if (!place) return [];
+          const position = caretPosition(state.doc, place);
+          return [{ ...caret, position, from: start ? caretPosition(state.doc, start) : position }];
         }),
       );
       if (tr) live.view.dispatch(tr);
@@ -693,7 +708,9 @@ function scrollToCaret(view: EditorView): boolean {
     const move = (low: number, high: number, from: number, to: number) =>
       low < from + MARGIN ? low - from - MARGIN : Math.max(0, high - to + MARGIN);
     if (box.scrollHeight > box.clientHeight) {
-      box.scrollTop += move(caret.top, caret.bottom, seen.top, seen.top + box.clientHeight);
+      // Not below a keyboard either, while the page has yet to shrink for it.
+      const bottom = Math.min(seen.top + box.clientHeight, visibleArea().bottom);
+      box.scrollTop += move(caret.top, caret.bottom, seen.top, bottom);
     }
     if (box.scrollWidth > box.clientWidth) {
       box.scrollLeft += move(caret.left, caret.right, seen.left, seen.left + box.clientWidth);

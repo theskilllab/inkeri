@@ -62,7 +62,8 @@ that already have them.
 ## Who is on a page
 
 Devices that are connected tell each other which page is open on them, whether
-somebody typed there in the last minute, and where (`here.rs`). It travels on the
+somebody typed there in the last minute, and where, or what is selected there
+(`here.rs`). A caret that was only left somewhere while reading is not told. It travels on the
 same encrypted connection as the notes, is never stored, and is gone when the
 connection is. A device only hears of pages it syncs itself.
 

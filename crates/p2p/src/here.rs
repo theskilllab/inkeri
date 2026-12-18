@@ -44,6 +44,10 @@ pub struct Here {
     /// Where their caret is; see [`crate::note::Note::place_at`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
+    /// Where what they selected starts, when it is more than a caret. A
+    /// version that knows nothing of it shows the caret alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<String>,
 }
 
 /// One line of what a device tells another.
@@ -65,6 +69,7 @@ pub(crate) fn read(frame: &[u8]) -> Vec<Told> {
         let name = line.here.name.take().map(|name| one_line(&name));
         line.here.name = name.filter(|name| !name.is_empty());
         line.here.place.take_if(|place| place.len() > MAX_PLACE);
+        line.here.anchor.take_if(|place| place.len() > MAX_PLACE);
     }
     told
 }

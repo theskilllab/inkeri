@@ -1042,6 +1042,7 @@ mod tests {
             name: Some(name.to_owned()),
             editing,
             place: None,
+            anchor: None,
         }
     }
 

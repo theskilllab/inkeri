@@ -15,6 +15,8 @@ export interface Visitor {
   editing: boolean;
   /** Where their caret is, in UTF-16 units of the text at `version`. */
   at: number | null;
+  /** Where what they selected starts, when it is more than a caret. */
+  anchor?: number | null;
 }
 
 export interface PageVisitors {
@@ -83,6 +85,8 @@ export interface Here {
   page: string;
   version: string;
   at: number | null;
+  /** The other end of a selection. */
+  anchor: number | null;
   editing: boolean;
 }
 

@@ -17,7 +17,9 @@ import { createLivePanel, type LivePanel } from "./ui/live";
 import { SpaceSync, UNPAIRED, type Bound } from "./space";
 import type { SaveState } from "./sync-state";
 import { createSyncButton, type SyncButton } from "./ui/sync-button";
-import { followWheel } from "./ui/wheel";
+import { namesPage } from "./doc/links";
+import { attachSwipes } from "./ui/swipe";
+import { followWheel, wheelReport } from "./ui/wheel";
 import { createVisitorsButton, visitorDots, type VisitorsButton } from "./ui/visitors";
 import { EDITING_MS, HereTeller, colourOf, shortName, type Here, type Visitors } from "./here";
 import { applyImport, previewImport } from "./import";
@@ -184,6 +186,9 @@ let phoneTab: PhoneTab = "journal";
 let reading = true;
 /** The sidebar is open over the note; see `sidebarFloats`. */
 let sidebarOver = false;
+/** What the phone showed last, and that it is there already, without a move. */
+let shownScreen = "";
+let arrived = false;
 /** A folder in the page list that is being given a name. */
 let naming: Naming | null = null;
 let settings: SettingsController;
@@ -387,6 +392,13 @@ async function boot(): Promise<void> {
       textSize: ui.textSize,
       showMetadata: ui.showMetadata,
     }),
+    report: () =>
+      [
+        `window ${window.innerWidth}x${window.innerHeight}, seen ${Math.round(window.visualViewport?.height ?? 0)}, touch points ${navigator.maxTouchPoints}`,
+        navigator.userAgent,
+        wheelReport(),
+      ].join("\n"),
+    onCopyReport: (text) => void copyText(text, "Report copied."),
     onAppearanceChange: async (patch) => {
       ui = { ...ui, ...patch };
       applyAppearance(ui);
@@ -1091,6 +1103,7 @@ function mountPageEditor(): void {
     onSchedule: schedulePageHeading,
     onStamp: askForOtherDate,
     onOpenLink: (target) => void openLink(target),
+    onNewLinks: (targets) => void makeLinkedPages(targets),
     onCopyBlock: (text) => void copyText(text, "Code copied."),
   });
   detachSlash = attachSlashMenu(pageEditor.editor, slashItems(pageEditor));
@@ -1297,8 +1310,12 @@ function whatIsOpen(): Here | null | undefined {
   // Told when what was typed has been sent.
   if (version === null) return undefined;
   const editing = Date.now() - typedAt < EDITING_MS;
-  const at = editing && pageEditor.editor.isFocused ? pageEditor.caretOffset() : null;
-  return { page: liveNote.page, version, at, editing };
+  // Others see where this person types, and what is selected, but not where
+  // a caret was left while reading.
+  const place = pageEditor.editor.isFocused ? pageEditor.selectionOffsets() : null;
+  const selects = place !== null && place.anchor !== place.head;
+  const at = place && (editing || selects) ? place.head : null;
+  return { page: liveNote.page, version, at, anchor: selects ? place.anchor : null, editing };
 }
 
 /** The person typed: others see that for a while. */
@@ -1338,8 +1355,14 @@ function drawCarets(): void {
   if (!pageEditor) return;
   const there = liveNote ? visitors[liveNote.page] : undefined;
   const carets = (there?.visitors ?? []).flatMap((visitor) =>
-    visitor.editing && visitor.at !== null
-      ? [{ id: visitor.device, name: shortName(visitor), colour: colourOf(visitor.device), at: visitor.at }]
+    visitor.at !== null
+      ? [{
+          id: visitor.device,
+          name: shortName(visitor),
+          colour: colourOf(visitor.device),
+          at: visitor.at,
+          anchor: visitor.anchor ?? visitor.at,
+        }]
       : [],
   );
   if (carets.length > 0 && liveNote?.versionOf(pageEditor.getText()) !== there?.version) return;
@@ -1718,15 +1741,35 @@ async function openLink(target: string): Promise<void> {
     const link = await pagesClient.resolveLink(target);
     if (link.kind === "page") {
       await openPageAt(link.noteId, link.headingPos);
-    } else if (link.kind === "missing" && !/^id:/i.test(target)) {
-      showToast(`There is no page "${target}" yet.`, {
-        action: { label: "Create it", run: () => createPage(target) },
-      });
+    } else if (link.kind === "missing" && namesPage(target)) {
+      // A link written before pages were made for them, or in another app.
+      await createPage(target);
     } else {
       showToast(`Inkeri can't open this link: ${target}`, { kind: "error" });
     }
   } catch (error) {
     showToast(`Link could not be opened: ${message(error)}`, { kind: "error" });
+  }
+}
+
+/**
+ * Makes the pages that links just written point to, where there are none yet.
+ * The page that is open stays open.
+ */
+async function makeLinkedPages(targets: string[]): Promise<void> {
+  for (const target of targets) {
+    try {
+      if ((await pagesClient.resolveLink(target)).kind !== "missing") continue;
+      const doc = await pagesClient.createPage(
+        setPageFolder(`#+TITLE: ${target}\n\n`, newPageFolder()),
+      );
+      await refreshPages();
+      showToast(`Made the page "${target}".`, {
+        action: { label: "Open", run: () => void openPageAt(doc.noteId, null) },
+      });
+    } catch (error) {
+      showToast(`The page "${target}" could not be made: ${message(error)}`, { kind: "error" });
+    }
   }
 }
 
@@ -2695,15 +2738,73 @@ function bindShell(): void {
 
   // WebKit on iOS only marks what is touched as `:active` when someone listens.
   if (isIos) followWheel();
+  attachSwipes({
+    back: () => {
+      if (!isPhone() || dialogOpen() || !centre) return null;
+      const screen = phoneScreen();
+      if (screen !== "note" && screen !== "settings" && screen !== "agenda") return null;
+      return {
+        element: centre,
+        // The list is shown under the note while it slides off.
+        begin: () => {
+          if (screen === "note") app.dataset.under = phoneTab === "agenda" ? "pages" : phoneTab;
+          app.dataset.sliding = "true";
+          // The finger has it now, not the move it came in with.
+          app.dataset.move = "none";
+        },
+        cancel: () => {
+          delete app.dataset.under;
+          delete app.dataset.sliding;
+        },
+        finish: () => {
+          arrived = true;
+          goBack();
+          arrived = false;
+          delete app.dataset.under;
+          delete app.dataset.sliding;
+        },
+      };
+    },
+    open: () => {
+      if (isPhone() || dialogOpen() || sidebarShown()) return false;
+      sidebarToggle.click();
+      return true;
+    },
+    close: (target) => {
+      if (!sidebarFloats() || !sidebarOver || !target.closest(".sidebar, .scrim")) return false;
+      floatSidebar(false, false);
+      return true;
+    },
+  });
   if (isIos) document.addEventListener("touchstart", () => undefined, { passive: true });
 
-  followVisibleArea(() => {
+  const showWhatIsTyped = () => {
     const focused = document.activeElement;
     if (pageEditor?.editor.isFocused) pageEditor.revealCaret();
     else if (focused instanceof HTMLElement && focused.matches("input, textarea")) {
       focused.scrollIntoView({ block: "nearest" });
     }
-  });
+  };
+  followVisibleArea(showWhatIsTyped);
+  // A tap brings the keyboard up over the line that was tapped. When it is
+  // told that there is less room differs between versions of iOS, and the
+  // caret may not be where it was tapped yet, so it is looked at a few times.
+  if (isIos) {
+    let taps = 0;
+    // Not against somebody who scrolls away meanwhile.
+    for (const moving of ["touchmove", "wheel"]) {
+      document.addEventListener(moving, () => void (taps += 1), { passive: true });
+    }
+    editorHost.addEventListener("focusin", () => {
+      taps += 1;
+      const tap = taps;
+      for (const after of [120, 400, 800]) {
+        window.setTimeout(() => {
+          if (tap === taps) showWhatIsTyped();
+        }, after);
+      }
+    });
+  }
 
   // An iPad may end the app without a word once it is in the background, so
   // what was typed in the last half second is stored on the way out.
@@ -2837,6 +2938,15 @@ function applyLayout(): void {
   const phoneChanged = app.dataset.phone !== (phone ? "true" : "false");
   app.dataset.phone = phone ? "true" : "false";
   app.dataset.screen = screen;
+  // A phone's screens come in from the side they are on: lists on the left.
+  if (phone && shownScreen !== "" && screen !== shownScreen && !arrived) {
+    const deep = (name: string) => name === "note" || name === "settings";
+    app.dataset.move = deep(screen) && !deep(shownScreen) ? "forward" : deep(shownScreen) && !deep(screen) ? "back" : "none";
+  } else {
+    app.dataset.move = "none";
+  }
+  arrived = false;
+  shownScreen = phone ? screen : "";
   for (const button of phoneBar.querySelectorAll<HTMLElement>("[data-tab]")) {
     button.setAttribute("aria-current", button.dataset.tab === screen ? "page" : "false");
   }

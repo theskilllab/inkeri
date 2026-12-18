@@ -35,6 +35,7 @@ import {
 } from "../src/doc/fold.ts";
 import { moveStamp, stampLabel, titleWithoutDates } from "../src/dates.ts";
 import { docNodes } from "../src/doc/schema.ts";
+import { LinkWatch } from "../src/doc/links.ts";
 import {
   parseNodes,
   renderNodes,
@@ -268,6 +269,36 @@ test("Enter at the end of a file without a final line break makes a line", () =>
   const state = apply(caret(open("a\nb"), 1, 1), tr.split(tr.selection.from));
   assert.deepEqual(where(state), [2, 0]);
   assert.equal(sourceOf(type(state, "c")), "a\nb\nc\n");
+});
+
+test("links to pages are told once they are written, and only new ones", () => {
+  let state = caret(open("See [[Old page]] and \n"), 0, 17);
+  const watch = new LinkWatch(state.doc);
+  const told = [];
+  const step = (tr) => {
+    state = apply(state, tr);
+    told.push(...watch.saw(tr, state));
+  };
+  const typed = (text) => {
+    for (const character of text) step(state.tr.insertText(character));
+  };
+  typed("[[New page]");
+  assert.deepEqual(told, []);
+  typed("]");
+  assert.deepEqual(told, ["New page"]);
+  typed(" and [[https://example.org]] and [[*A heading]] and [[Old page]]");
+  assert.deepEqual(told, ["New page"]);
+  // Changed with the caret in it: nothing until the caret is out.
+  step(state.tr.setSelection(TextSelection.create(state.doc, 1 + 17 + 3)));
+  typed("er");
+  assert.equal(sourceOf(state).includes("[[Newer page]]"), true);
+  assert.deepEqual(told, ["New page"]);
+  step(state.tr.setSelection(TextSelection.create(state.doc, 2)));
+  assert.deepEqual(told, ["New page", "Newer page"]);
+  // What another device wrote makes no page here.
+  step(setSource(state, bridge, `${sourceOf(state)}[[From elsewhere]]\n`, KEYWORDS));
+  step(state.tr.setSelection(TextSelection.create(state.doc, 3)));
+  assert.deepEqual(told, ["New page", "Newer page"]);
 });
 
 test("a click under the text goes to its end", () => {

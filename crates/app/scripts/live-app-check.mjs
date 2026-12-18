@@ -269,7 +269,7 @@ try {
   const before = (page) =>
     page.evaluate(() => {
       const caret = document.querySelector(".odoc-visitor");
-      const line = caret?.closest(".odoc-visited");
+      const line = caret?.closest(".odoc > *");
       if (!line) return null;
       const range = document.createRange();
       range.setStart(line, 0);
@@ -280,7 +280,7 @@ try {
     page
       .waitForFunction((wanted) => {
         const caret = document.querySelector(".odoc-visitor");
-        const line = caret?.closest(".odoc-visited");
+        const line = caret?.closest(".odoc > *");
         if (!line) return false;
         const range = document.createRange();
         range.setStart(line, 0);
@@ -292,7 +292,7 @@ try {
   const lineBox = await a.evaluate(() => {
     const caret = document.querySelector(".odoc-visitor");
     const bar = caret.getBoundingClientRect();
-    const line = caret.closest(".odoc-visited").getBoundingClientRect();
+    const line = caret.closest(".odoc > *").getBoundingClientRect();
     return { inside: bar.top >= line.top - 1 && bar.bottom <= line.bottom + 1, width: bar.width };
   });
   check("the caret stands in its line and takes no room", lineBox.inside && lineBox.width === 0, JSON.stringify(lineBox));
@@ -300,6 +300,18 @@ try {
   await b.keyboard.press("ArrowLeft");
   await b.keyboard.press("ArrowLeft");
   check("the caret follows when only moved", await caretAfter(a, " over "), JSON.stringify(await before(a)));
+  // What B selects is tinted on A, that much and no more of the line.
+  await b.keyboard.press("Shift+ArrowLeft");
+  await b.keyboard.press("Shift+ArrowLeft");
+  await b.keyboard.press("Shift+ArrowLeft");
+  const tinted = () => a.evaluate(() => [...document.querySelectorAll(".odoc-visited")].map((part) => part.textContent).join(""));
+  await a.waitForFunction(() => document.querySelector(".odoc-visited")).catch(() => {});
+  check("what the other side selects is tinted, and only that", (await tinted()) === "er ", JSON.stringify(await tinted()));
+  await picture(a, "here-selection");
+  await b.keyboard.press("ArrowRight");
+  await a.waitForFunction(() => !document.querySelector(".odoc-visited")).catch(() => {});
+  check("and no longer when it is not selected", (await tinted()) === "");
+
   // A types in front of it; B is told to be a little further on at once.
   await a.locator(".odoc-h-text", { hasText: "First heading" }).click();
   await a.keyboard.press("Home");

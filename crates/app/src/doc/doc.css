@@ -632,11 +632,12 @@ html[data-show-metadata="false"] .odoc .odoc-raw[data-role="drawer"]:not(.odoc-h
   .odoc .odoc-h.is-folded .odoc-tags { width: 100%; }
 }
 
-/* Somebody else typing. The caret takes no room in the line. Mixed with the
-   text colour, it can be seen on a dark page as well. */
+/* Somebody else: what they selected, and their caret, which takes no room in
+   the line. Mixed with the text colour, both can be seen on a dark page. */
 .odoc .odoc-visited {
-  border-radius: 4px;
-  background: color-mix(in srgb, color-mix(in srgb, var(--visitor) 65%, var(--odoc-ink)) 12%, transparent);
+  background: color-mix(in srgb, color-mix(in srgb, var(--visitor) 65%, var(--odoc-ink)) 24%, transparent);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .odoc .odoc-visitor {

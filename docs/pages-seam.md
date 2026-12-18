@@ -43,7 +43,7 @@ app renders. `setPagesApi(null)` resets.
 | `recentlyDone(limit?)` | `AgendaItem[]` | DONE headings, newest `CLOSED:` first. Cancelled headings never appear. |
 | `search(query, limit?)` | `SearchHit[]` | Each word is a prefix match; the query is never read as syntax. |
 | `backlinks(noteId)` | `Backlink[]` | Pages and headings that link to the page. |
-| `resolveLink(target)` | `LinkResolution` | `target` is the text inside `[[ ]]` before `][`: `id:<uuid>`, `Some Page`, `https://…`. Result is `{kind: "page"}`, `{kind: "missing"}` (offer to create) or `{kind: "notAPage"}`. |
+| `resolveLink(target)` | `LinkResolution` | `target` is the text inside `[[ ]]` before `][`: `id:<uuid>`, `Some Page`, `https://…`. Result is `{kind: "page"}`, `{kind: "missing"}` (the app makes the page, see `doc/links.ts`) or `{kind: "notAPage"}`. |
 
 ## What to expect
 

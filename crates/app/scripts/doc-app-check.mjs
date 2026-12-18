@@ -198,6 +198,8 @@ try {
   await tablet.keyboard.press("Enter");
   for (let line = 0; line < 60; line += 1) await tablet.keyboard.press("Enter");
   const at = () => tablet.evaluate(() => document.querySelector("#editor-region").scrollTop);
+  // What follows a tap into the text has passed.
+  await tablet.waitForTimeout(900);
   const turn = (by) => tablet.evaluate((deltaY) => {
     document.querySelector(".odoc").dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }));
   }, by);
@@ -214,6 +216,13 @@ try {
   await tablet.waitForTimeout(500);
   const wheeled = await at();
   check("and one that does is not doubled", wheeled === 300, String(wheeled));
+  // With a keyboard attached the whole page may move a little instead; that
+  // is no scrolling of the note.
+  await tablet.waitForTimeout(300);
+  await turn(50);
+  await tablet.evaluate(() => document.dispatchEvent(new Event("scroll")));
+  await tablet.waitForTimeout(200);
+  check("nor is the page moving taken for the note scrolling", (await at()) === 350, String(await at()));
   await ipad.close();
 
   check("no page errors", errors.length === 0, errors.join(" | "));
