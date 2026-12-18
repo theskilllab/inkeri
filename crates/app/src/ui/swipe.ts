@@ -1,7 +1,8 @@
 // Swipes from the left edge of the screen.
 //
 // On a phone a swipe goes back, to the list the note is from, and the note
-// follows the finger over it. On an iPad it brings the sidebar in, and a swipe
+// follows the finger over it; a swipe to the left on the list leads to the
+// note again. On an iPad it brings the sidebar in, and a swipe
 // the other way on the sidebar puts it away.
 
 export interface Slide {

@@ -8,6 +8,11 @@
 // with a keyboard attached the system may move the whole page a little
 // instead, which is no scrolling of the note.
 //
+// A report from an iPad held sideways, with the mouse of a Mac beside it, had
+// every turn of the wheel as one to the side: it seems to be told as the
+// device lies and not as the screen is turned. So a turn to the side, where
+// nothing goes that way, is taken for the one up or down it would be then.
+//
 // None of this can be tried without an iPad, so what happened is kept for
 // the report in Settings; see `wheelReport`.
 
@@ -34,12 +39,22 @@ function scroller(target: EventTarget | null, dx: number, dy: number): HTMLEleme
   return null;
 }
 
-const seen = { turns: 0, bySystem: 0, byApp: 0, nowhere: 0, last: "" };
+/** How far the screen is turned from the way the device is built: 0, 90, 180 or 270. */
+function turnedBy(): number {
+  const angle = screen.orientation?.angle ?? (window as { orientation?: number }).orientation ?? 0;
+  return (angle + 360) % 360;
+}
+
+const seen = { turns: 0, bySystem: 0, byApp: 0, nowhere: 0, sideways: 0, turned: 0, last: [] as string[] };
 
 /** What the wheel did since the app started, for a bug report. */
 export function wheelReport(): string {
-  const { turns, bySystem, byApp, nowhere, last } = seen;
-  return `wheel: ${turns} turns, ${bySystem} scrolled by the system, ${byApp} by the app, ${nowhere} with nothing to scroll${last ? `; last ${last}` : ""}`;
+  const { turns, bySystem, byApp, nowhere, sideways, turned, last } = seen;
+  return [
+    `wheel: ${turns} turns, ${bySystem} scrolled by the system, ${byApp} by the app, ${nowhere} with nothing to scroll`,
+    `${sideways} to the side, ${turned} of them taken as up or down; screen turned by ${turnedBy()}`,
+    ...last,
+  ].join("\n");
 }
 
 /** Looks after the wheel in the whole window. */
@@ -86,10 +101,32 @@ export function followWheel(): void {
       last = event.timeStamp;
       // Lines rather than pixels, from some mice.
       const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 20 : 1;
-      const [dx, dy] = [event.deltaX * unit, event.deltaY * unit];
+      const [across, along] = [event.deltaX, event.deltaY];
+      const [dx, dy] = [across * unit, along * unit];
       seen.turns += 1;
-      const panel = waiting?.panel ?? scroller(event.target, dx, dy);
-      seen.last = `${Math.round(dx)},${Math.round(dy)} mode ${event.deltaMode} on ${panel ? panel.id || panel.className : "nothing"}`;
+      // The wheel may be told to the page and not to what the pointer is on.
+      const under = event.target instanceof Element && event.target !== document.documentElement
+        ? event.target
+        : document.elementFromPoint(event.clientX, event.clientY);
+      let panel = waiting?.panel ?? scroller(under, dx, dy);
+      let [byX, byY] = [dx, dy];
+      const toSide = Math.abs(dx) > 4 * Math.abs(dy);
+      if (toSide) seen.sideways += 1;
+      const angle = turnedBy();
+      if (!panel && toSide && (angle === 90 || angle === 270)) {
+        // Down on the screen is to the left of a device turned by 90.
+        const down = angle === 90 ? -dx : dx;
+        panel = scroller(under, 0, down);
+        if (panel) {
+          [byX, byY] = [0, down];
+          seen.turned += 1;
+        }
+      }
+      const name = (element: Element | null) => (element ? `${element.tagName.toLowerCase()}#${element.id}` : "nothing");
+      seen.last = [
+        ...seen.last.slice(-5),
+        `${Math.round(dx)},${Math.round(dy)} mode ${event.deltaMode} at ${Math.round(event.clientX)},${Math.round(event.clientY)} on ${name(under)}, scrolls ${name(panel)}`,
+      ];
       if (!panel) {
         seen.nowhere += 1;
         return;
@@ -105,8 +142,8 @@ export function followWheel(): void {
         since: waiting?.since ?? Math.min(event.timeStamp, performance.now()) - 30,
         left: waiting?.left ?? panel.scrollLeft,
         top: waiting?.top ?? panel.scrollTop,
-        dx: (waiting?.dx ?? 0) + dx,
-        dy: (waiting?.dy ?? 0) + dy,
+        dx: (waiting?.dx ?? 0) + byX,
+        dy: (waiting?.dy ?? 0) + byY,
       };
       if (by === "us") settle();
       else if (first) timer = window.setTimeout(settle, WAIT_MS);

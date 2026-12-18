@@ -15,6 +15,7 @@
   font: var(--fs-doc, 14px) / 1.65 var(--sans, ui-sans-serif, system-ui, sans-serif);
   outline: none;
   caret-color: var(--odoc-accent);
+  --odoc-selected: color-mix(in srgb, var(--odoc-accent) 24%, transparent);
   padding: 24px 24px 0 calc(24px + var(--odoc-gutter));
   white-space: pre-wrap;
   overflow-wrap: break-word;
@@ -574,7 +575,22 @@ html[data-show-metadata="false"] .odoc .odoc-raw[data-role="drawer"]:not(.odoc-h
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
-  cursor: text;
+  cursor: pointer;
+}
+
+/* The same colour for all that is selected, so that everything selected can
+   be one even field: line by line there are gaps between the blocks. */
+.odoc ::selection {
+  background: var(--odoc-selected);
+}
+
+.odoc.is-all-selected {
+  border-radius: 6px;
+  background: var(--odoc-selected);
+}
+
+.odoc.is-all-selected ::selection {
+  background: transparent;
 }
 
 /* To another page rather than the web. */

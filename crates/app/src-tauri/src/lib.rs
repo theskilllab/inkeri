@@ -76,6 +76,17 @@ pub fn run() {
             let data = data_dir(app.handle()).expect("failed to create the app data directory");
             app.manage(pages::Pages::new(data.join("local.sqlite3")));
             app.manage(live::LiveState::default());
+            // The bar iOS puts over the keyboard, with arrows and "Done",
+            // takes a line from the text; the app's own bar hides the
+            // keyboard. A window from the settings cannot be told so, hence
+            // `tauri.ios.conf.json` leaves making it to this.
+            #[cfg(target_os = "ios")]
+            {
+                let window = app.config().app.windows[0].clone();
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?
+                    .with_input_accessory_view_builder(|_| None)
+                    .build()?;
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

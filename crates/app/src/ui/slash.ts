@@ -1,5 +1,10 @@
+// Menus at the caret, for what is being typed.
+//
 // The "/" menu: typed at the start of a line or after a space, it turns the
 // line into a heading, list item or block, or inserts something at the caret.
+//
+// The "[[" menu: the pages a link could go to, by what is typed after the
+// brackets, and a row to make the page that is not there yet.
 
 import type { Editor } from "@tiptap/core";
 
@@ -22,9 +27,69 @@ const CODE = ["code", "verbatim"];
 
 /** Follows `editor`; returns what removes the menu again. */
 export function attachSlashMenu(editor: Editor, items: SlashItem[]): () => void {
+  return attachCaretMenu(editor, {
+    label: "Insert",
+    find: (before) => {
+      const match = /(?:^|\s)\/((?:[\p{L}\p{N}]+(?: [\p{L}\p{N}]+)*)?)$/u.exec(before);
+      return match ? { query: match[1], length: match[1].length + 1 } : null;
+    },
+    rows: (query) => {
+      const wanted = query.toLowerCase();
+      return items.filter((item) => `${item.label} ${item.words ?? ""}`.toLowerCase().includes(wanted));
+    },
+  });
+}
+
+/** How many pages the "[[" menu shows. */
+const PAGES_SHOWN = 8;
+
+/**
+ * The "[[" menu. `titles` gives the pages there are; `link` is called with the
+ * page chosen, or the name typed for a new one, the brackets and what was
+ * typed after them gone.
+ */
+export function attachLinkMenu(editor: Editor, titles: () => string[], link: (title: string) => void): () => void {
+  return attachCaretMenu(editor, {
+    label: "Link to a page",
+    find: (before) => {
+      // Not once it is closed, nor with a description begun.
+      const match = /\[\[([^\[\]]*)$/u.exec(before);
+      return match ? { query: match[1], length: match[1].length + 2 } : null;
+    },
+    rows: (query) => {
+      const name = query.trim();
+      const wanted = name.toLowerCase();
+      if (/^[a-z][a-z0-9+.-]*:/i.test(name) || /^[*#]/.test(name)) return [];
+      const all = [...new Set(titles())];
+      const found = all
+        .filter((title) => title.toLowerCase().includes(wanted))
+        // Those that begin with it first, then by name.
+        .sort(
+          (a, b) =>
+            Number(b.toLowerCase().startsWith(wanted)) - Number(a.toLowerCase().startsWith(wanted)) ||
+            a.localeCompare(b),
+        )
+        .slice(0, PAGES_SHOWN)
+        .map((title) => ({ mark: "[[", label: title, run: () => link(title) }));
+      if (name !== "" && !all.some((title) => title.toLowerCase() === wanted)) {
+        found.push({ mark: "+", label: `Add "${name}" page`, run: () => link(name) });
+      }
+      return found;
+    },
+  });
+}
+
+interface CaretMenu {
+  label: string;
+  /** What of the line's text before the caret the menu is for, if anything. */
+  find(before: string): { query: string; length: number } | null;
+  rows(query: string): SlashItem[];
+}
+
+function attachCaretMenu(editor: Editor, kind: CaretMenu): () => void {
   const menu = create("div", "slash-menu");
   menu.setAttribute("role", "listbox");
-  menu.setAttribute("aria-label", "Insert");
+  menu.setAttribute("aria-label", kind.label);
   menu.hidden = true;
   document.body.append(menu);
   let shown: SlashItem[] = [];
@@ -32,15 +97,14 @@ export function attachSlashMenu(editor: Editor, items: SlashItem[]): () => void 
   /** Escape keeps the menu away until the caret leaves what was typed. */
   let dismissed = false;
 
-  /** What was typed after the "/" before the caret. */
-  const query = (): string | null => {
+  /** What was typed for the menu before the caret. */
+  const query = (): { query: string; length: number } | null => {
     const { $from, empty } = editor.state.selection;
     if (!empty || $from.depth !== 1 || !LINES.includes($from.parent.type.name)) return null;
     if ($from.marks().some((mark) => CODE.includes(mark.type.name))) return null;
     // Anything that is not text counts as one character, as it does in positions.
     const before = $from.parent.textBetween(0, $from.parentOffset, undefined, "\ufffc");
-    const match = /(?:^|\s)\/((?:[\p{L}\p{N}]+(?: [\p{L}\p{N}]+)*)?)$/u.exec(before);
-    return match ? match[1] : null;
+    return kind.find(before);
   };
   const hide = () => {
     menu.hidden = true;
@@ -58,20 +122,20 @@ export function attachSlashMenu(editor: Editor, items: SlashItem[]): () => void 
     const typed = query();
     if (typed === null) return;
     const { from } = editor.state.selection;
-    editor.view.dispatch(editor.state.tr.delete(from - typed.length - 1, from));
+    editor.view.dispatch(editor.state.tr.delete(from - typed.length, from));
     // First, as what it opens may take the focus.
     editor.view.focus();
     item.run();
   };
   const update = () => {
-    const wanted = editor.isFocused ? (query()?.toLowerCase() ?? null) : null;
+    const wanted = editor.isFocused ? (query()?.query ?? null) : null;
     if (wanted === null) {
       dismissed = false;
       hide();
       return;
     }
     if (dismissed) return;
-    shown = items.filter((item) => `${item.label} ${item.words ?? ""}`.toLowerCase().includes(wanted));
+    shown = kind.rows(wanted);
     if (shown.length === 0) {
       hide();
       return;

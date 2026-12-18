@@ -39,6 +39,8 @@ const PATHS = {
     '<rect x="4" y="4.5" width="5.5" height="5.5" rx="1.25"/><rect x="4" y="14" width="5.5" height="5.5" rx="1.25"/><path d="M13 7.25h7M13 16.75h7"/>',
   codeblock:
     '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m9.5 9-3 3 3 3M14.5 9l3 3-3 3"/>',
+  keyboard:
+    '<rect x="3" y="4" width="18" height="11" rx="2"/><path d="M7 8h.01M11 8h.01M15 8h.01M8 11.5h8M9.5 18.5 12 21l2.5-2.5"/>',
   clock:
     '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
   flag:

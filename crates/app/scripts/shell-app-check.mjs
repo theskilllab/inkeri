@@ -302,6 +302,13 @@ async function phone() {
   }));
   await swipe(120, 300);
   await finger("touchend", 300);
+  await shows("a swipe to the right on the list does nothing", "Pages,bar");
+  await swipe(300, 150);
+  await finger("touchend", 150);
+  await shows("one to the left leads to the note again", "note,back");
+  check("which comes in from its side", (await page.getAttribute("#app", "data-move")) === "forward");
+  await page.waitForTimeout(300);
+  await back();
   await page.locator("#pages-list .page-row").first().click();
   await swipe(120, 300);
   await finger("touchend", 300);
@@ -415,7 +422,28 @@ async function phone() {
   check("the toolbar is above the keyboard", at.bar[0] >= 0 && at.bar[1] >= 0, JSON.stringify(at));
   if (process.env.SCREENSHOT_PHONE) await page.locator(".toast").waitFor({ state: "detached" });
   if (process.env.SCREENSHOT_PHONE) await page.screenshot({ path: process.env.SCREENSHOT_PHONE });
+  // Where the window itself is made smaller for the keyboard, nothing tells
+  // of one: the line that was tapped is looked for all the same.
   await page.evaluate(() => window.keyboard(780, 0));
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.evaluate(() => { document.querySelector("#editor-region").scrollTop = 0; });
+  await page.waitForTimeout(200);
+  const low = await page.evaluate(() => {
+    const all = [...document.querySelectorAll(".odoc-p")];
+    return all.findLastIndex((line) => line.getBoundingClientRect().bottom < 700);
+  });
+  await page.locator(".odoc-p").nth(low).tap();
+  await page.setViewportSize({ width: 390, height: 430 });
+  await page.waitForTimeout(500);
+  at = await seen();
+  // WebKit on a desktop says it has no touch screen, and so does not look.
+  if (process.env.ENGINE !== "webkit") {
+    check("a tap is kept in view when the window shrinks instead", at.caretTop >= 0 && at.caretBottom >= 0, JSON.stringify(at));
+  }
+  check("with a button to put the keyboard away", await page.locator(".format-keyboard").isVisible());
+  await page.locator(".format-keyboard").tap();
+  check("which takes the caret out of the text", await page.evaluate(() => !document.querySelector(".ProseMirror").contains(document.activeElement) && document.activeElement === document.body));
+  await page.setViewportSize({ width: 390, height: 780 });
   at = await seen();
   check("the app has the whole screen when it goes", at.header === 0 && at.below === 0, JSON.stringify(at));
   check("the page itself never scrolls", at.scrolled === 0, JSON.stringify([await lines.count(), at]));
@@ -686,11 +714,26 @@ try {
   // Links
   await page.locator("#pages-list .page-row", { hasText: "Beds" }).click();
   await opened("Beds");
+  // Everything selected is one even field, not a line for each block.
+  await page.locator(".odoc-h").first().click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.waitForTimeout(200);
+  check("everything selected is drawn as one field", await page.evaluate(() => document.querySelector(".odoc").classList.contains("is-all-selected")));
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/select-all.png` });
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(200);
+  check("and no longer when it is not", await page.evaluate(() => !document.querySelector(".odoc").classList.contains("is-all-selected")));
+  // Selecting text that ends in a link is no click on it.
+  const seeds = await page.locator(".odoc-link", { hasText: "Seeds" }).boundingBox();
+  await page.mouse.move(seeds.x - 30, seeds.y + seeds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(seeds.x + seeds.width / 2, seeds.y + seeds.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  check("selecting into a link stays on the page", (await crumb()) === "Garden / Beds");
   await page.locator(".odoc-link", { hasText: "Seeds" }).click();
-  check("a plain click on a link stays on the page", (await crumb()) === "Garden / Beds");
-  await page.locator(".odoc-link", { hasText: "Seeds" }).click({ modifiers: ["ControlOrMeta"] });
   await opened("Seeds");
-  check("Ctrl/⌘-click follows it", true);
+  check("a click follows it", true);
   await page.click("#toggle-network");
   await page.waitForSelector(".network-row");
   check("Network lists what links here", (await page.locator(".network-row").first().innerText()).startsWith("Beds"));
@@ -714,7 +757,8 @@ try {
   await page.keyboard.type(" here");
   check("closing a dialog keeps the caret", await page.evaluate(() => document.querySelector(".ProseMirror").innerText.trim().endsWith("the heap here")));
   await saved();
-  await page.locator('.odoc-link[data-target="Compost"]').click({ modifiers: ["ControlOrMeta"] });
+  check("a link looks like one", (await page.locator('.odoc-link[data-target="Compost"]').evaluate((link) => getComputedStyle(link).cursor)) === "pointer");
+  await page.locator('.odoc-link[data-target="Compost"]').click();
   await opened("Compost");
   check("following a link to a page that is not there makes it", true);
   // A link that is typed makes its page when the last bracket is there, and
@@ -733,8 +777,26 @@ try {
   check("and the page it is typed in stays open", (await page.textContent("#breadcrumb b")) === "Compost" &&
     (await page.evaluate(() => document.querySelector(".ProseMirror").innerText.includes("in May"))),
     JSON.stringify([await page.textContent("#breadcrumb b"), await page.evaluate(() => document.querySelector(".ProseMirror").innerText)]));
+  // While a link is typed, the pages it could go to are offered.
+  const offered = () => page.locator(".slash-menu:not([hidden]) .slash-row").allTextContents();
+  await page.keyboard.type(" and [[net");
+  await page.locator(".slash-menu:not([hidden])").waitFor();
+  check("typing a link offers the pages there are, and a new one", JSON.stringify(await offered()) === JSON.stringify(["[[Nettle tea", '+Add "net" page']), JSON.stringify(await offered()));
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/link-menu.png` });
+  await page.keyboard.press("Enter");
+  const written = () => page.evaluate(() => document.querySelector(".ProseMirror").innerText);
+  check("Enter takes the page", (await written()).includes("in May and Nettle tea") && (await page.locator('.odoc-link[data-target="Nettle tea"]').count()) === 2, await written());
+  await page.keyboard.type(" or [[Nettle tea");
+  check("a name that is a page's is not offered as a new one", (await offered()).length === 1, JSON.stringify(await offered()));
+  await page.keyboard.type("]] or [[Comfrey");
+  await page.locator(".slash-row", { hasText: 'Add "Comfrey" page' }).waitFor();
+  await page.keyboard.press("Enter");
+  await page.locator("#pages-list .page-row", { hasText: "Comfrey" }).waitFor({ timeout: 5000 });
+  check("and the row for a new page makes it", (await page.locator('.odoc-link[data-target="Comfrey"]').count()) === 1 &&
+    (await page.locator("#pages-list .page-row", { hasText: "Nettle" }).count()) === 1);
+  await page.locator(".toast-action", { hasText: "Open" }).last().waitFor();
   await saved();
-  await page.locator(".toast-action", { hasText: "Open" }).click();
+  await page.locator('.odoc-link[data-target="Nettle tea"]').first().click();
   await opened("Nettle tea");
 
 
