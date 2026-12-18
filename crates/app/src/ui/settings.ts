@@ -35,6 +35,9 @@ export interface SettingsCallbacks {
   backup: BackupHandlers;
   /** The Devices section; it is told when it is shown and when it is left. */
   devices: { element: HTMLElement; open(): void; close(): void };
+  /** What to send along when something does not work; nothing from the notes. */
+  report: () => string;
+  onCopyReport: (text: string) => void;
 }
 
 export interface SettingsController {
@@ -288,6 +291,15 @@ export function initSettings(
     }
     backup.append(renderImportRow());
     content.append(backup);
+    content.append(
+      block("When something does not work", [
+        row(
+          "Copy a report",
+          "What this device is and how scrolling went. Nothing from your notes is in it.",
+          actionButton("Copy report", "ghost", () => callbacks.onCopyReport(callbacks.report())),
+        ),
+      ]),
+    );
   }
 
   function renderImportRow(): HTMLElement {

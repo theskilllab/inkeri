@@ -1,5 +1,5 @@
-// Where other people are typing: a caret with their name, and a tint on the
-// line it is in. Only drawn; none of it is in the document.
+// Where other people are typing: a caret with their name, and a tint on what
+// they selected. Only drawn; none of it is in the document.
 
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
@@ -11,6 +11,8 @@ export interface RemoteCaret {
   name: string;
   colour: string;
   position: number;
+  /** The other end of what they selected; `position` when nothing is. */
+  from: number;
 }
 
 const key = new PluginKey<DecorationSet>("visitors");
@@ -37,13 +39,19 @@ export function visitorsPlugin(): Plugin<DecorationSet> {
         if (!carets) return drawn.map(tr.mapping, tr.doc);
         const decorations: Decoration[] = [];
         for (const caret of carets) {
-          const place = tr.doc.resolve(Math.min(caret.position, tr.doc.content.size));
+          const size = tr.doc.content.size;
+          const place = tr.doc.resolve(Math.min(caret.position, size));
           if (place.depth < 1) continue;
+          const [from, to] = [Math.min(caret.from, place.pos), Math.max(Math.min(caret.from, size), place.pos)];
+          if (from < to) {
+            decorations.push(
+              Decoration.inline(from, to, {
+                class: "odoc-visited",
+                style: `--visitor: ${caret.colour}`,
+              }),
+            );
+          }
           decorations.push(
-            Decoration.node(place.before(1), place.after(1), {
-              class: "odoc-visited",
-              style: `--visitor: ${caret.colour}`,
-            }),
             Decoration.widget(place.pos, () => caretElement(caret), {
               key: `${caret.id} ${caret.name} ${caret.colour}`,
               side: -1,

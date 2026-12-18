@@ -3779,6 +3779,48 @@ html[data-scanning] body > :not(.scan-view) {
   display: none;
 }
 
+/* Going from one screen to another, and a note sliding off under a finger
+   with the list it came from below it; see `ui/swipe.ts`. */
+.app[data-phone="true"][data-move="forward"] .centre {
+  animation: screen-forward var(--dur-pane) ease-out;
+}
+
+.app[data-phone="true"][data-move="back"] .sidebar {
+  animation: screen-back var(--dur-pane) ease-out;
+}
+
+@keyframes screen-forward {
+  from {
+    opacity: 0.4;
+    transform: translateX(32%);
+  }
+}
+
+@keyframes screen-back {
+  from {
+    opacity: 0.4;
+    transform: translateX(-20%);
+  }
+}
+
+.app[data-phone="true"][data-sliding] .centre {
+  position: relative;
+  z-index: 1;
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.18);
+  will-change: transform;
+}
+
+.app[data-phone="true"][data-under] .sidebar {
+  position: fixed;
+  inset: var(--view-top, 0) 0 var(--view-bottom, 0);
+  display: flex;
+}
+
+.app[data-phone="true"][data-under="pages"] .side-section:not([data-section="pages"]),
+.app[data-phone="true"][data-under="journal"] .side-section:not([data-section="journal"]) {
+  display: none;
+}
+
 .app[data-phone="true"] .sidebar-toolbar {
   justify-content: flex-end;
   padding: 0 var(--s3) 0 var(--s4);
