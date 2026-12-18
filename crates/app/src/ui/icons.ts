@@ -39,6 +39,14 @@ const PATHS = {
     '<rect x="4" y="4.5" width="5.5" height="5.5" rx="1.25"/><rect x="4" y="14" width="5.5" height="5.5" rx="1.25"/><path d="M13 7.25h7M13 16.75h7"/>',
   codeblock:
     '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m9.5 9-3 3 3 3M14.5 9l3 3-3 3"/>',
+  bullets:
+    '<path d="M9.5 7h10.5M9.5 12h10.5M9.5 17h10.5M5 7h.01M5 12h.01M5 17h.01"/>',
+  numbers:
+    '<path d="M10.5 7H20M10.5 12H20M10.5 17H20M4.5 5.5 6 4.75V9.5M4.25 14.6c.2-.7.8-1.1 1.5-1.1.9 0 1.5.6 1.5 1.3 0 1.3-3 2.4-3 4.2h3.1"/>',
+  moveup:
+    '<path d="M12 19V6M6.5 11.5 12 6l5.5 5.5M5 3.5h14"/>',
+  movedown:
+    '<path d="M12 5v13M6.5 12.5 12 18l5.5-5.5M5 20.5h14"/>',
   keyboard:
     '<rect x="3" y="4" width="18" height="11" rx="2"/><path d="M7 8h.01M11 8h.01M15 8h.01M8 11.5h8M9.5 18.5 12 21l2.5-2.5"/>',
   clock:

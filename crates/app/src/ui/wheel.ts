@@ -18,6 +18,8 @@
 
 /** How long the system gets to scroll by itself. */
 const WAIT_MS = 60;
+/** A browser may have scrolled this long before it tells of the wheel. */
+const LEAD_MS = 50;
 /** Turns closer together than this are one movement. */
 const PAUSE_MS = 250;
 
@@ -93,12 +95,17 @@ export function followWheel(): void {
     "wheel",
     (event) => {
       if (event.ctrlKey || event.defaultPrevented) return;
-      if (event.timeStamp - last > PAUSE_MS) {
+      // The clock of the page, not the time on the event: on an iPad the two
+      // drift apart while the device sleeps, and then every scroll there
+      // ever was seemed to follow the wheel, which was left to a system
+      // that does nothing with it.
+      const now = performance.now();
+      if (now - last > PAUSE_MS) {
         // What is left of the movement before this one.
         settle();
         by = null;
       }
-      last = event.timeStamp;
+      last = now;
       // Lines rather than pixels, from some mice.
       const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 20 : 1;
       const [across, along] = [event.deltaX, event.deltaY];
@@ -114,8 +121,9 @@ export function followWheel(): void {
       if (toSide) seen.sideways += 1;
       const angle = turnedBy();
       if (!panel && toSide && (angle === 90 || angle === 270)) {
-        // Down on the screen is to the left of a device turned by 90.
-        const down = angle === 90 ? -dx : dx;
+        // Which way is down was found by trying: with the screen turned by
+        // 90, a turn that goes down upright comes as one to the right.
+        const down = angle === 90 ? dx : -dx;
         panel = scroller(under, 0, down);
         if (panel) {
           [byX, byY] = [0, down];
@@ -125,7 +133,7 @@ export function followWheel(): void {
       const name = (element: Element | null) => (element ? `${element.tagName.toLowerCase()}#${element.id}` : "nothing");
       seen.last = [
         ...seen.last.slice(-5),
-        `${Math.round(dx)},${Math.round(dy)} mode ${event.deltaMode} at ${Math.round(event.clientX)},${Math.round(event.clientY)} on ${name(under)}, scrolls ${name(panel)}`,
+        `${Math.round(dx)},${Math.round(dy)} mode ${event.deltaMode} at ${Math.round(event.clientX)},${Math.round(event.clientY)} on ${name(under)}, scrolls ${name(panel)}, ${by ?? "undecided"}, clocks ${Math.round(event.timeStamp - now)} apart`,
       ];
       if (!panel) {
         seen.nowhere += 1;
@@ -139,7 +147,7 @@ export function followWheel(): void {
       waiting = {
         panel,
         // The wheel was turned some time before the page hears of it.
-        since: waiting?.since ?? Math.min(event.timeStamp, performance.now()) - 30,
+        since: waiting?.since ?? now - LEAD_MS,
         left: waiting?.left ?? panel.scrollLeft,
         top: waiting?.top ?? panel.scrollTop,
         dx: (waiting?.dx ?? 0) + byX,

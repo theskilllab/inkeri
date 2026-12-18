@@ -75,6 +75,8 @@ export function attachSwipes(swipes: Swipes): void {
   document.addEventListener(
     "touchmove",
     (event) => {
+      // A line of the page is being dragged; see `doc/drag.ts`.
+      if (!slide && "dragging" in document.documentElement.dataset) start = null;
       if (!start) return;
       const touch = event.touches[0];
       const [dx, dy] = [touch.clientX - start.x, touch.clientY - start.y];

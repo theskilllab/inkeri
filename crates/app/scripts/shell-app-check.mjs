@@ -800,6 +800,73 @@ try {
   await opened("Nettle tea");
 
 
+  // Moving headings and list items: by a step, and by dragging.
+  await importPage("moves.org", "#+TITLE: Moves\n\n* One\nbody one\n* Two\n- [ ] a\n- [ ] b\n- [ ] c\n* Three\n");
+  const body = async () => (await sourceText()).replace("#+TITLE: Moves\n\n", "");
+  const settled = async (wanted) => {
+    await page.waitForFunction((text) => document.querySelector("#canonical").value.endsWith(text), wanted, { timeout: 3000 }).catch(() => {});
+    return (await body()) === wanted;
+  };
+  // Lists from the bar, and Enter before a heading's text.
+  await page.locator(".odoc-p", { hasText: "body one" }).click();
+  await page.click('[data-format="numbers"]');
+  check("the bar makes a numbered list", (await settled("* One\n1. body one\n* Two\n- [ ] a\n- [ ] b\n- [ ] c\n* Three\n")) &&
+    (await page.getAttribute('[data-format="numbers"]', "aria-pressed")) === "true", await body());
+  await page.click('[data-format="bullets"]');
+  check("and a bullet list of it", await settled("* One\n- body one\n* Two\n- [ ] a\n- [ ] b\n- [ ] c\n* Three\n"), await body());
+  await page.click('[data-format="bullets"]');
+  check("and text again", await settled("* One\nbody one\n* Two\n- [ ] a\n- [ ] b\n- [ ] c\n* Three\n"), await body());
+  await page.locator(".odoc-h", { hasText: "Three" }).locator(".odoc-h-text").click();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("3 ");
+  check("Enter before a heading's text keeps it a heading", await settled("* One\nbody one\n* Two\n- [ ] a\n- [ ] b\n- [ ] c\n\n* 3 Three\n"), await body());
+  for (let count = 0; count < 2; count += 1) await page.keyboard.press("Backspace");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Backspace");
+  await settled("* One\nbody one\n* Two\n- [ ] a\n- [ ] b\n- [ ] c\n* Three\n");
+  await page.locator(".odoc-h", { hasText: "One" }).locator(".odoc-h-text").click();
+  await page.keyboard.press("Alt+ArrowDown");
+  check("Alt and an arrow moves a heading with its text", await settled("* Two\n- [ ] a\n- [ ] b\n- [ ] c\n* One\nbody one\n* Three\n"), await body());
+  await page.click('[data-format="move-up"]');
+  check("and so does the button", await settled("* One\nbody one\n* Two\n- [ ] a\n- [ ] b\n- [ ] c\n* Three\n"), await body());
+  const middle = async (locator) => {
+    const box = await locator.boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const dragTo = async (handle, target, below = false) => {
+    const [x, y] = await middle(handle);
+    const to = await target.boundingBox();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 12, { steps: 2 });
+    await page.mouse.move(x + 4, below ? to.y + to.height - 2 : to.y + 2, { steps: 6 });
+    await page.waitForTimeout(80);
+  };
+  await dragTo(page.locator(".odoc-li", { hasText: "c" }).locator(".odoc-box"), page.locator(".odoc-li", { hasText: "a" }));
+  check("a line shows where a dragged item would go", await page.locator(".odoc-drop").isVisible() && (await page.locator(".odoc-li.is-lifted").count()) === 1);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/drag.png` });
+  await page.mouse.up();
+  check("and there it goes, not ticked by the way", await settled("* One\nbody one\n* Two\n- [ ] c\n- [ ] a\n- [ ] b\n* Three\n"), await body());
+  check("with nothing left of the drag", (await page.locator(".odoc-drop, .is-lifted").count()) === 0);
+  await page.locator(".odoc-li", { hasText: "b" }).locator(".odoc-box").click();
+  check("a click on a checkbox still ticks it", await settled("* One\nbody one\n* Two\n- [ ] c\n- [ ] a\n- [X] b\n* Three\n"), await body());
+  await dragTo(page.locator(".odoc-h", { hasText: "Two" }).locator(".odoc-fold"), page.locator(".odoc-h", { hasText: "One" }));
+  await page.mouse.up();
+  check("a heading is dragged by its arrow, with all under it", await settled("* Two\n- [ ] c\n- [ ] a\n- [X] b\n* One\nbody one\n* Three\n"), await body());
+  check("and is not folded by that", (await page.locator(".odoc-h.is-folded").count()) === 0);
+  await page.locator(".odoc-h", { hasText: "Two" }).locator(".odoc-fold").click();
+  await dragTo(page.locator(".odoc-h", { hasText: "Two" }).locator(".odoc-fold"), page.locator(".odoc-h", { hasText: "Three" }), true);
+  await page.mouse.up();
+  check("a folded one stays folded where it is dropped", (await settled("* One\nbody one\n* Three\n* Two\n- [ ] c\n- [ ] a\n- [X] b\n")) &&
+    (await page.locator(".odoc-h.is-folded", { hasText: "Two" }).count()) === 1 && (await page.locator(".odoc-li:visible").count()) === 0, await body());
+  await dragTo(page.locator(".odoc-h", { hasText: "One" }).locator(".odoc-fold"), page.locator(".odoc-h", { hasText: "Three" }));
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  check("Escape leaves it where it was", (await body()).startsWith("* One\nbody one\n* Three\n") && (await page.locator(".odoc-h.is-folded").count()) === 1);
+  await saved();
+
   // Search
   await page.keyboard.press("ControlOrMeta+k");
   await page.keyboard.type("peas");
