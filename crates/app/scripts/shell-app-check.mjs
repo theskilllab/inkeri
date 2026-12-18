@@ -719,6 +719,9 @@ try {
   check("following a link to a page that is not there makes it", true);
   // A link that is typed makes its page when the last bracket is there, and
   // the page being written stays open.
+  // The new page takes the caret a moment after it shows.
+  await page.waitForFunction(() => document.activeElement?.classList.contains("ProseMirror"));
+  await page.waitForTimeout(500);
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type("Feed with [[Nettle te");
   await page.waitForTimeout(300);
