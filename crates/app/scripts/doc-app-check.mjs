@@ -224,7 +224,7 @@ try {
   await tablet.waitForTimeout(200);
   check("nor is the page moving taken for the note scrolling", (await at()) === 350, String(await at()));
   // Held sideways, an iPad tells of the wheel as the device lies: down is to
-  // the left. Upright, a turn to the side stays one.
+  // the right. Upright, a turn to the side stays one.
   await tablet.waitForTimeout(300);
   const aside = (deltaX) => tablet.evaluate((by) => {
     document.querySelector(".odoc").dispatchEvent(new WheelEvent("wheel", { deltaX: by, bubbles: true, cancelable: true }));
@@ -232,7 +232,7 @@ try {
   await aside(-40);
   await tablet.waitForTimeout(300);
   check("upright, a turn to the side moves nothing", (await at()) === 350, String(await at()));
-  for (const [angle, by, wanted] of [[90, -40, 390], [270, -40, 350]]) {
+  for (const [angle, by, wanted] of [[90, 40, 390], [270, 40, 350]]) {
     await tablet.evaluate((value) => Object.defineProperty(screen, "orientation", { value: { angle: value }, configurable: true }), angle);
     await aside(by);
     await tablet.waitForTimeout(300);

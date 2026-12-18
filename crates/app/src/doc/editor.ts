@@ -15,6 +15,8 @@ import StarterKit from "@tiptap/starter-kit";
 import {
   endOfPage,
   inCheckboxes,
+  inList,
+  toggleList,
   leaveBlock,
   leaveBlockOnEnter,
   leaveLastBlock,
@@ -32,7 +34,7 @@ import {
   toggleCheckboxAt,
   unwrapAtStart,
 } from "./commands";
-import type { LineKind } from "./commands";
+import type { LineKind, ListKind } from "./commands";
 import { cycleFolds, foldAll, foldPlugin, toggleFold, toggleFoldAt } from "./fold";
 import { docNodes } from "./schema";
 import type { DocActions } from "./schema";
@@ -40,7 +42,9 @@ import { moveStamp } from "../dates";
 import { FLUSH, caretPosition, caretPlace, renderNodes, setSource, sourceOf, syncKey, syncPlugin } from "./sync";
 import type { Bridge, Caret, Keywords } from "./sync";
 import { herePlugin, isMetadata, trailPlugin } from "./trail";
+import { dragPlugin } from "./drag";
 import { LinkWatch } from "./links";
+import { moveLine } from "./move";
 import { visibleArea } from "../ui/viewport";
 import { showVisitors, visitorsPlugin } from "./visitors";
 import type { RemoteCaret } from "./visitors";
@@ -126,9 +130,14 @@ export interface DocEditor {
   /** Turns the selected lines into checkboxes and back; false if they can't. */
   toggleCheckboxes(): boolean;
   inCheckboxes(): boolean;
+  /** Makes the lines a list with bullets, numbers or checkboxes, or text again. */
+  toggleList(kind: ListKind): boolean;
+  inList(kind: ListKind): boolean;
   /** Starts a code block at the caret, or leaves the one it is in. */
   toggleBlock(): void;
   inBlock(): boolean;
+  /** Moves the caret's line, with what belongs to it, up or down; false at an end. */
+  moveLine(by: -1 | 1): boolean;
   /** Sets or clears one date on the planning line of a heading. */
   setPlanning(position: number, kind: PlanningKind, date: string | null): void;
   focus(where?: "start" | "end"): void;
@@ -280,6 +289,7 @@ export function createDocEditor(
         herePlugin(),
         foldPlugin(),
         visitorsPlugin(),
+        dragPlugin(),
       ];
     },
     addKeyboardShortcuts() {
@@ -316,6 +326,8 @@ export function createDocEditor(
         "Mod-Shift-s": () => scheduleAtCaret(),
         "Alt-ArrowRight": run(shift(1)),
         "Alt-ArrowLeft": run(shift(-1)),
+        "Alt-ArrowUp": run(moveLine(-1)),
+        "Alt-ArrowDown": run(moveLine(1)),
         "Mod-b": mark("bold"),
         "Mod-i": mark("italic"),
         "Mod-u": mark("underline"),
@@ -667,6 +679,12 @@ export function createDocEditor(
       return done;
     },
     inCheckboxes: () => inCheckboxes(live.state),
+    toggleList: (kind) => {
+      const done = toggleList(kind)(live.state, live.view.dispatch);
+      live.view.focus();
+      return done;
+    },
+    inList: (kind) => inList(kind)(live.state),
     toggleBlock: () => {
       if (!leaveBlock(live.state, live.view.dispatch)) {
         setLine({ type: "block", name: "src" }, null)(live.state, live.view.dispatch);
@@ -674,6 +692,11 @@ export function createDocEditor(
       live.view.focus();
     },
     inBlock: () => live.state.selection.$head.parent.type.spec.code === true,
+    moveLine: (by) => {
+      const done = moveLine(by)(live.state, live.view.dispatch);
+      live.view.focus();
+      return done;
+    },
     destroy: () => live.destroy(),
   };
 }

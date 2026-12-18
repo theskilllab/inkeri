@@ -15,6 +15,10 @@ export interface SelectionAction {
   style?: string;
   /** Replaces the text, so it can't work across lines. */
   oneLine?: boolean;
+  /** Begins another group of buttons. */
+  apart?: boolean;
+  /** Whether what is selected has it already. */
+  on?(): boolean;
   run(): void;
 }
 
@@ -38,7 +42,7 @@ export function attachSelectionBar(
   // The editor keeps its focus and selection: the buttons act on it.
   bar.addEventListener("mousedown", (event) => event.preventDefault());
   const buttons = actions.map((action, index) => {
-    if (action.oneLine && !actions[index - 1]?.oneLine) {
+    if (action.apart || (action.oneLine && !actions[index - 1]?.oneLine)) {
       const line = create("span", "format-separator");
       line.setAttribute("aria-hidden", "true");
       bar.append(line);
@@ -106,6 +110,7 @@ export function attachSelectionBar(
     if (bar.hidden) return;
     actions.forEach((action, index) => {
       buttons[index].disabled = action.oneLine === true && !what?.oneLine;
+      if (action.on) buttons[index].setAttribute("aria-pressed", String(action.on()));
       if (action.style) {
         buttons[index].setAttribute("aria-pressed", String(editor.isActive(action.style)));
       }

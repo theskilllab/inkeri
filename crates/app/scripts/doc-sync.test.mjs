@@ -24,6 +24,8 @@ import {
   splitLine,
   toggleCheckboxAt,
   toggleCheckboxes,
+  toggleList,
+  inList,
   unwrapEmptyBlock,
   unwrapAtStart,
 } from "../src/doc/commands.ts";
@@ -36,6 +38,7 @@ import {
 import { moveStamp, stampLabel, titleWithoutDates } from "../src/dates.ts";
 import { docNodes } from "../src/doc/schema.ts";
 import { LinkWatch } from "../src/doc/links.ts";
+import { moveLine, moveLines } from "../src/doc/move.ts";
 import {
   parseNodes,
   renderNodes,
@@ -299,6 +302,107 @@ test("links to pages are told once they are written, and only new ones", () => {
   step(setSource(state, bridge, `${sourceOf(state)}[[From elsewhere]]\n`, KEYWORDS));
   step(state.tr.setSelection(TextSelection.create(state.doc, 3)));
   assert.deepEqual(told, ["New page", "Newer page"]);
+});
+
+test("Enter before the text of a heading or item leaves it what it is", () => {
+  const enter = (text, line) => {
+    let state = open(text);
+    let position = 0;
+    state.doc.forEach((_node, offset, index) => {
+      if (index === line) position = offset;
+    });
+    state = apply(state, state.tr.setSelection(TextSelection.create(state.doc, position + 1)));
+    splitLine(state, (tr) => (state = apply(state, tr)));
+    return [sourceOf(state), state.selection.$from.parent.textContent];
+  };
+  assert.deepEqual(enter("* TODO Heading :tag:\nbody\n", 0), ["\n* TODO Heading :tag:\nbody\n", "Heading"]);
+  assert.deepEqual(enter("text\n** Sub\n", 1), ["text\n\n** Sub\n", "Sub"]);
+  assert.deepEqual(enter("- [X] done\n- [ ] open\n", 0), ["- [ ] \n- [X] done\n- [ ] open\n", "done"]);
+  assert.deepEqual(enter("- one\n  - two\n", 1), ["- one\n  - \n  - two\n", "two"]);
+});
+
+test("lines become a list with bullets, numbers or checkboxes, and text again", () => {
+  let state = open("one\ntwo\n\nthree\n");
+  const all = () => (state = apply(state, state.tr.setSelection(TextSelection.create(state.doc, 1, state.doc.content.size - 1))));
+  const toggle = (kind) => toggleList(kind)(state, (tr) => (state = apply(state, tr)));
+  all();
+  toggle("number");
+  assert.equal(sourceOf(state), "1. one\n2. two\n\n3. three\n");
+  all();
+  assert.deepEqual([inList("number")(state), inList("bullet")(state)], [false, false], "an empty line is among them");
+  toggle("bullet");
+  assert.equal(sourceOf(state), "- one\n- two\n\n- three\n");
+  all();
+  toggle("checkbox");
+  assert.equal(sourceOf(state), "- [ ] one\n- [ ] two\n\n- [ ] three\n");
+  all();
+  toggle("bullet");
+  assert.equal(sourceOf(state), "- one\n- two\n\n- three\n");
+  state = apply(state, state.tr.setSelection(TextSelection.create(state.doc, 2)));
+  assert.equal(inList("bullet")(state), true);
+  toggle("bullet");
+  assert.equal(sourceOf(state), "one\n- two\n\n- three\n");
+});
+
+test("a heading moves with all that is under it, among its like", () => {
+  const text = "#+TITLE: T\n* One\nbody one\n** Sub\n- item\n* Two\nbody two\n* Three\n";
+  let state = open(text);
+  const at = (needle) => {
+    let found = -1;
+    state.doc.descendants((node, position) => {
+      if (found < 0 && node.isText && node.text.includes(needle)) found = position + node.text.indexOf(needle);
+    });
+    return found;
+  };
+  const move = (needle, by) => {
+    state = apply(state, state.tr.setSelection(TextSelection.create(state.doc, at(needle) + 1)));
+    let done = false;
+    moveLine(by)(state, (tr) => {
+      state = apply(state, tr);
+      done = true;
+    });
+    return done;
+  };
+  assert.equal(move("One", 1), true);
+  assert.equal(sourceOf(state), "#+TITLE: T\n* Two\nbody two\n* One\nbody one\n** Sub\n- item\n* Three\n");
+  // The caret went along.
+  assert.equal(state.selection.$from.parent.textContent, "One");
+  assert.equal(move("Three", -1), true);
+  assert.equal(move("Three", -1), true);
+  assert.equal(sourceOf(state), "#+TITLE: T\n* Three\n* Two\nbody two\n* One\nbody one\n** Sub\n- item\n");
+  assert.equal(move("Three", -1), false, "not above the title");
+  assert.equal(move("Sub", -1), false, "not out of the heading it is under");
+  assert.equal(move("Sub", 1), false);
+  assert.equal(move("One", 1), false);
+});
+
+test("a list item moves with the items under it", () => {
+  let state = open("- a\n  - a1\n- b\n- c\ntext\n");
+  const move = (index, by) => {
+    let position = 0;
+    state.doc.forEach((_node, offset, at) => {
+      if (at === index) position = offset;
+    });
+    state = apply(state, state.tr.setSelection(TextSelection.create(state.doc, position + 1)));
+    let done = false;
+    moveLine(by)(state, (tr) => {
+      state = apply(state, tr);
+      done = true;
+    });
+    return done;
+  };
+  assert.equal(move(0, 1), true);
+  assert.equal(sourceOf(state), "- b\n- a\n  - a1\n- c\ntext\n");
+  assert.equal(move(2, -1), false, "the first under its item");
+  assert.equal(move(3, -1), true);
+  assert.equal(sourceOf(state), "- b\n- c\n- a\n  - a1\ntext\n");
+  assert.equal(move(2, 1), false, "not past the end of the list");
+  // Dropped somewhere else, as by dragging.
+  state = apply(state, moveLines(state, 2, 4, 0));
+  assert.equal(sourceOf(state), "- a\n  - a1\n- b\n- c\ntext\n");
+  assert.equal(moveLines(state, 0, 2, 1), null, "onto itself");
+  state = apply(state, moveLines(state, 0, 2, 5));
+  assert.equal(sourceOf(state), "- b\n- c\ntext\n- a\n  - a1\n");
 });
 
 test("a click under the text goes to its end", () => {

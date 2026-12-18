@@ -1,5 +1,6 @@
 import "./styles.css";
 import "./themes.css";
+import type { ListKind } from "./doc/commands";
 import { createDocEditor } from "./doc/editor";
 import type { DocEditor, ScheduleRequest, StampRequest, TextStyle } from "./doc/editor";
 import "./doc/doc.css";
@@ -186,6 +187,8 @@ let phoneTab: PhoneTab = "journal";
 let reading = true;
 /** The sidebar is open over the note; see `sidebarFloats`. */
 let sidebarOver = false;
+/** The buttons of the formatting bar that make lists. */
+const LISTS: Record<string, ListKind> = { bullets: "bullet", numbers: "number", checkbox: "checkbox" };
 /** The least height there was, for the report in Settings. */
 const smallest = { window: Infinity, seen: Infinity };
 /** What the phone showed last, and that it is there already, without a move. */
@@ -1801,8 +1804,8 @@ function renderFormatState(): void {
     const on =
       format === "properties"
         ? ui.showMetadata
-        : format === "checkbox"
-          ? (pageEditor?.inCheckboxes() ?? false)
+        : format in LISTS
+          ? (pageEditor?.inList(LISTS[format]) ?? false)
           : format === "block"
             ? (pageEditor?.inBlock() ?? false)
             : (pageEditor?.hasStyle(format as TextStyle) ?? false);
@@ -1836,14 +1839,22 @@ async function runFormat(format: string): Promise<void> {
     case "status":
       if (!pageEditor.cycleStatus()) showToast("Put the cursor in a heading first.");
       break;
+    case "bullets":
+    case "numbers":
     case "checkbox":
-      if (!pageEditor.toggleCheckboxes()) showToast("Only lines of text can have a checkbox.");
+      if (!pageEditor.toggleList(LISTS[format])) showToast("Only lines of text can be a list.");
       break;
     case "block":
       pageEditor.toggleBlock();
       break;
     case "schedule":
       if (!pageEditor.scheduleHeading()) showToast("Put the cursor in a heading first.");
+      break;
+    case "move-up":
+    case "move-down":
+      if (!pageEditor.moveLine(format === "move-up" ? -1 : 1)) {
+        showToast(format === "move-up" ? "This is the first one here." : "This is the last one here.");
+      }
       break;
     case "collapse":
     case "expand":
@@ -1991,6 +2002,9 @@ function selectionActions(editor: DocEditor): SelectionAction[] {
       oneLine: true,
       run: () => editor.insertLink(editor.selectedText(), ""),
     },
+    { label: "Bullet list", icon: "bullets", apart: true, on: () => editor.inList("bullet"), run: () => void editor.toggleList("bullet") },
+    { label: "Numbered list", icon: "numbers", on: () => editor.inList("number"), run: () => void editor.toggleList("number") },
+    { label: "Checkbox", icon: "checklist", on: () => editor.inList("checkbox"), run: () => void editor.toggleList("checkbox") },
   ];
 }
 

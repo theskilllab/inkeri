@@ -16,7 +16,8 @@ interface FoldState {
   decorations: DecorationSet;
 }
 
-type FoldMeta = { toggle: number } | { all: boolean };
+/** `set` when lines were moved: where the folded headings are after it. */
+type FoldMeta = { toggle: number } | { all: boolean } | { set: number[] };
 
 export const foldKey = new PluginKey<FoldState>("orgFold");
 
@@ -101,7 +102,9 @@ export function foldPlugin(): Plugin<FoldState> {
         if (!meta && !tr.docChanged && !tr.selectionSet) return value;
         if (!meta && value.folded.length === 0) return value;
         let positions = value.folded;
-        if (tr.docChanged) {
+        if (meta && "set" in meta) {
+          positions = meta.set;
+        } else if (tr.docChanged) {
           // A rewritten heading is a delete plus an insert at one position,
           // and a line added above one pushes it right: try both sides.
           positions = positions.map((position) => {
@@ -115,7 +118,7 @@ export function foldPlugin(): Plugin<FoldState> {
           positions = positions.includes(meta.toggle)
             ? positions.filter((position) => position !== meta.toggle)
             : [...positions, meta.toggle];
-        } else if (meta) {
+        } else if (meta && "all" in meta) {
           positions = [];
           if (meta.all) {
             tr.doc.forEach((node, offset) => {

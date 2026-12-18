@@ -55,6 +55,23 @@ export const splitLine: Command = (state, dispatch) => {
   }
   const tr = state.tr.deleteSelection();
   const at = tr.mapping.map($from.pos);
+  if (name !== "keyword" && at === position + 1) {
+    // Before its text: the line stays what it is, with an empty one above.
+    // An item gets an item there, as the list goes on; a heading a line of
+    // the text before it.
+    const above =
+      name === "item"
+        ? schema.nodes.item.create({
+            indent: node.attrs.indent,
+            bullet: node.attrs.bullet,
+            checkbox: node.attrs.checkbox === null ? null : " ",
+            pre: "",
+          })
+        : schema.nodes.paragraph.create({ indent: "" });
+    tr.insert(position, above);
+    dispatch?.(tr.scrollIntoView());
+    return true;
+  }
   if (name === "item") {
     const checkbox = node.attrs.checkbox === null ? null : " ";
     tr.split(at, 1, [
@@ -313,47 +330,70 @@ function plainLines(state: EditorState): { node: PMNode; position: number }[] | 
   return others || lines.length === 0 ? null : lines;
 }
 
-/** Whether the caret, or all that is selected, is in lines with a checkbox. */
-export function inCheckboxes(state: EditorState): boolean {
-  const lines = plainLines(state);
-  return lines !== null && lines.every(({ node }) => node.type.name === "item" && node.attrs.checkbox !== null);
+/** The lists a line can be in: with bullets, numbers or checkboxes. */
+export type ListKind = "bullet" | "number" | "checkbox";
+
+function isOf(node: PMNode, kind: ListKind): boolean {
+  if (node.type.name !== "item") return false;
+  if (kind === "checkbox") return node.attrs.checkbox !== null;
+  return node.attrs.checkbox === null && /^\d/.test(node.attrs.bullet as string) === (kind === "number");
+}
+
+/** Whether the caret, or all that is selected, is in lines of such a list. */
+export function inList(kind: ListKind): (state: EditorState) => boolean {
+  return (state) => {
+    const lines = plainLines(state);
+    return lines !== null && lines.every(({ node }) => isOf(node, kind));
+  };
 }
 
 /**
- * Gives the selected lines a checkbox, or makes them plain text again when
- * all have one. A heading keeps what it is and gets one below it.
+ * Makes the selected lines items of such a list, or plain text again when all
+ * are. A heading keeps what it is and gets an item below it. A checkbox keeps
+ * the bullet or number a line had; the others take a ticked box away.
  */
-export const toggleCheckboxes: Command = (state, dispatch) => {
-  const { item, paragraph } = state.schema.nodes;
-  const here = current(state);
-  const tr = state.tr;
-  if (here?.node.type.name === "heading" && state.selection.empty) {
-    const at = belowHeading(state.doc, here.position);
-    tr.insert(at, item.create({ indent: 0, bullet: "-", checkbox: " " }));
-    tr.setSelection(TextSelection.create(tr.doc, at + 1));
+export function toggleList(kind: ListKind): Command {
+  return (state, dispatch) => {
+    const { item, paragraph } = state.schema.nodes;
+    const here = current(state);
+    const tr = state.tr;
+    const fresh = (count: number) => ({
+      bullet: kind === "number" ? `${count}.` : "-",
+      checkbox: kind === "checkbox" ? " " : null,
+    });
+    if (here?.node.type.name === "heading" && state.selection.empty) {
+      const at = belowHeading(state.doc, here.position);
+      tr.insert(at, item.create({ indent: 0, ...fresh(1) }));
+      tr.setSelection(TextSelection.create(tr.doc, at + 1));
+      dispatch?.(tr.scrollIntoView());
+      return true;
+    }
+    const lines = plainLines(state);
+    if (!lines) return false;
+    const off = inList(kind)(state);
+    let count = 0;
+    for (const { node, position } of lines) {
+      // The empty lines between others stay empty.
+      if (lines.length > 1 && node.content.size === 0) continue;
+      const isItem = node.type === item;
+      count += 1;
+      if (off) tr.setNodeMarkup(position, paragraph, { indent: "" });
+      else {
+        tr.setNodeMarkup(position, item, {
+          indent: isItem ? node.attrs.indent : 0,
+          pre: "",
+          ...fresh(count),
+          ...(kind === "checkbox" && isItem ? { bullet: node.attrs.bullet, checkbox: node.attrs.checkbox ?? " " } : {}),
+        });
+      }
+    }
     dispatch?.(tr.scrollIntoView());
     return true;
-  }
-  const lines = plainLines(state);
-  if (!lines) return false;
-  const off = inCheckboxes(state);
-  for (const { node, position } of lines) {
-    // The empty lines between others stay empty.
-    if (lines.length > 1 && node.content.size === 0) continue;
-    const isItem = node.type === item;
-    if (off) tr.setNodeMarkup(position, paragraph, { indent: "" });
-    else {
-      tr.setNodeMarkup(position, item, {
-        indent: isItem ? node.attrs.indent : 0,
-        bullet: isItem ? node.attrs.bullet : "-",
-        pre: "",
-        checkbox: (isItem && node.attrs.checkbox) || " ",
-      });
-    }
-  }
-  dispatch?.(tr.scrollIntoView());
-  return true;
-};
+  };
+}
+
+export const inCheckboxes = inList("checkbox");
+export const toggleCheckboxes = toggleList("checkbox");
 
 /** Deletes the date right before (-1) or after (1) the caret in one go. */
 export function deleteStamp(side: -1 | 1): Command {
