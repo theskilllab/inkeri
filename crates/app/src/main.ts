@@ -40,7 +40,7 @@ import { openPalette, type PaletteCommand } from "./ui/palette";
 import { promptDialog } from "./ui/prompt";
 import { attachSelectionBar, type SelectionAction } from "./ui/selection-bar";
 import { initSettings, type SettingsController } from "./ui/settings";
-import { attachSlashMenu, type SlashItem } from "./ui/slash";
+import { attachLinkMenu, attachSlashMenu, type SlashItem } from "./ui/slash";
 import {
   applyAppearance,
   isIos,
@@ -186,6 +186,8 @@ let phoneTab: PhoneTab = "journal";
 let reading = true;
 /** The sidebar is open over the note; see `sidebarFloats`. */
 let sidebarOver = false;
+/** The least height there was, for the report in Settings. */
+const smallest = { window: Infinity, seen: Infinity };
 /** What the phone showed last, and that it is there already, without a move. */
 let shownScreen = "";
 let arrived = false;
@@ -395,6 +397,7 @@ async function boot(): Promise<void> {
     report: () =>
       [
         `window ${window.innerWidth}x${window.innerHeight}, seen ${Math.round(window.visualViewport?.height ?? 0)}, touch points ${navigator.maxTouchPoints}`,
+        `with a keyboard: window ${smallest.window}, seen ${smallest.seen}`,
         navigator.userAgent,
         wheelReport(),
       ].join("\n"),
@@ -1106,7 +1109,16 @@ function mountPageEditor(): void {
     onNewLinks: (targets) => void makeLinkedPages(targets),
     onCopyBlock: (text) => void copyText(text, "Code copied."),
   });
-  detachSlash = attachSlashMenu(pageEditor.editor, slashItems(pageEditor));
+  const slash = attachSlashMenu(pageEditor.editor, slashItems(pageEditor));
+  const links = attachLinkMenu(
+    pageEditor.editor,
+    () => pageRows.filter((row) => row.noteId !== activePageId).map((row) => row.title),
+    (title) => pageEditor?.insertLink(title, ""),
+  );
+  detachSlash = () => {
+    slash();
+    links();
+  };
   detachSelectionBar = attachSelectionBar(
     pageEditor.editor,
     element("editor-region"),
@@ -1799,6 +1811,10 @@ function renderFormatState(): void {
 }
 
 async function runFormat(format: string): Promise<void> {
+  if (format === "keyboard") {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    return;
+  }
   if (format === "properties") {
     ui.showMetadata = !ui.showMetadata;
     applyAppearance(ui);
@@ -2771,8 +2787,16 @@ function bindShell(): void {
       return true;
     },
     close: (target) => {
-      if (!sidebarFloats() || !sidebarOver || !target.closest(".sidebar, .scrim")) return false;
-      floatSidebar(false, false);
+      // On a phone the other way from a list: to the note it was left for.
+      if (isPhone()) {
+        const screen = phoneScreen();
+        if (dialogOpen() || (screen !== "pages" && screen !== "journal")) return false;
+        showNote();
+        return true;
+      }
+      if (dialogOpen() || !sidebarShown() || !target.closest(".sidebar, .scrim")) return false;
+      if (sidebarFloats()) floatSidebar(false, false);
+      else sidebarToggle.click();
       return true;
     },
   });
@@ -2789,22 +2813,44 @@ function bindShell(): void {
   // A tap brings the keyboard up over the line that was tapped. When it is
   // told that there is less room differs between versions of iOS, and the
   // caret may not be where it was tapped yet, so it is looked at a few times.
-  if (isIos) {
+  if (isIos || navigator.maxTouchPoints > 0) {
     let taps = 0;
-    // Not against somebody who scrolls away meanwhile.
-    for (const moving of ["touchmove", "wheel"]) {
-      document.addEventListener(moving, () => void (taps += 1), { passive: true });
-    }
-    editorHost.addEventListener("focusin", () => {
+    const watch = () => {
       taps += 1;
       const tap = taps;
-      for (const after of [120, 400, 800]) {
+      for (let after = 100; after <= 1500; after += 100) {
         window.setTimeout(() => {
-          if (tap === taps) showWhatIsTyped();
+          if (tap === taps && pageEditor?.editor.isFocused) pageEditor.showCaret();
         }, after);
       }
-    });
+    };
+    // Not against somebody who scrolls away meanwhile.
+    let moved = false;
+    document.addEventListener("touchstart", () => void (moved = false), { passive: true });
+    for (const moving of ["touchmove", "wheel"]) {
+      document.addEventListener(
+        moving,
+        () => {
+          moved = true;
+          taps += 1;
+        },
+        { passive: true },
+      );
+    }
+    // The keyboard also comes up for a tap into text that had the caret
+    // already, and the caret is where it was tapped only a moment later.
+    editorHost.addEventListener("focusin", watch);
+    editorHost.addEventListener("touchend", () => void (moved || watch()), { passive: true });
+    window.visualViewport?.addEventListener("resize", watch);
+    // iOS may make the window itself smaller for the keyboard instead.
+    window.addEventListener("resize", watch);
   }
+  const sizes = () => {
+    smallest.window = Math.min(smallest.window, window.innerHeight);
+    smallest.seen = Math.min(smallest.seen, Math.round(window.visualViewport?.height ?? window.innerHeight));
+  };
+  window.addEventListener("resize", sizes);
+  window.visualViewport?.addEventListener("resize", sizes);
 
   // An iPad may end the app without a word once it is in the background, so
   // what was typed in the last half second is stored on the way out.

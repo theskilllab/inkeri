@@ -667,13 +667,15 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
   flex-direction: column;
   align-items: center;
   gap: 0;
-  padding: var(--s1) 0 var(--s2);
+  padding: calc(var(--s1) - 1.5px) 0 calc(var(--s2) - 1.5px);
   border-radius: var(--r);
   color: var(--ink-2);
 }
 
+/* A border and not a shadow inside: a shadow is not drawn on whole pixels,
+   and comes out thicker on two sides where a day starts between two. */
 .week-day[data-today="true"] {
-  box-shadow: inset 0 0 0 1.5px var(--accent);
+  border-color: var(--accent);
 }
 
 .week-letter {
@@ -693,7 +695,7 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
   /* The dot of a day with an entry is placed in it. */
   position: relative;
   width: 100%;
-  border: none;
+  border: 1.5px solid transparent;
   background: transparent;
   font: inherit;
   cursor: pointer;
@@ -711,6 +713,7 @@ html[data-window-buttons] .app:is([data-sidebar="hidden"], [data-phone="true"]) 
 }
 
 .week-day[data-open="true"] {
+  border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-ink);
 }
@@ -3893,6 +3896,30 @@ html[data-scanning] body > :not(.scan-view) {
 .app[data-phone="true"] .format-bar .icon-button {
   width: 44px;
   height: 44px;
+}
+
+/* The system's own bar over the keyboard is not shown, to leave the room to
+   the text; this puts the keyboard away. It stays at the right of the bar. */
+.format-keyboard.format-keyboard {
+  display: none;
+}
+
+/* While the text has the caret: iOS may also make the window itself smaller
+   for the keyboard, and then nothing says that one is out. */
+@media (pointer: coarse) {
+  .app[data-phone="true"]:has(.editor-region:focus-within) .format-keyboard {
+    display: inline-grid;
+  }
+}
+
+.app[data-phone="true"] .format-keyboard {
+  position: sticky;
+  right: 0;
+  flex: none;
+  margin-left: auto;
+  border-radius: 0;
+  background: var(--side);
+  box-shadow: -8px 0 8px -4px var(--side);
 }
 
 .app[data-phone="true"] .toast-region {

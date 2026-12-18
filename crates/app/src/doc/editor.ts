@@ -7,7 +7,7 @@
 
 import { Editor, Extension } from "@tiptap/core";
 import { Fragment, Slice } from "@tiptap/pm/model";
-import { TextSelection } from "@tiptap/pm/state";
+import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import type { Command, EditorState } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
@@ -138,6 +138,8 @@ export interface DocEditor {
   setVisitors(carets: (Omit<RemoteCaret, "position" | "from"> & { at: number; anchor: number })[]): void;
   /** Scrolls to the caret if it is out of view. */
   revealCaret(): void;
+  /** The same without a transaction, for when only the room has changed. */
+  showCaret(): void;
   /** Moves the caret to the `index`-th heading; returns its element. */
   focusHeading(index: number, atEnd?: boolean): HTMLElement | null;
   destroy(): void;
@@ -351,7 +353,10 @@ export function createDocEditor(
     ],
     content: { type: "doc", content: parsed.nodes as never[] },
     editorProps: {
-      attributes: { class: "odoc", spellcheck: "true" },
+      attributes: (state) => ({
+        class: everythingSelected(state) ? "odoc is-all-selected" : "odoc",
+        spellcheck: "true",
+      }),
       handleScrollToSelection: scrollToCaret,
       handleDOMEvents: {
         pointerdown: (_view, event) => {
@@ -384,10 +389,11 @@ export function createDocEditor(
             });
             return true;
           }
-          // A plain click puts the caret in the link's text. A finger has no
-          // modifier key, so there a tap opens it.
+          // A click follows a link, as in Org; the keys take the caret into
+          // its text. Not at the end of selecting text with the mouse.
           const link = event.target.closest<HTMLElement>(".odoc-link");
-          if (!link || !(event.metaKey || event.ctrlKey || touched)) return false;
+          if (!link || event.shiftKey || event.altKey) return false;
+          if (!view.state.selection.empty && !(event.metaKey || event.ctrlKey || touched)) return false;
           event.preventDefault();
           options.onOpenLink?.(link.dataset.target ?? "");
           return true;
@@ -561,6 +567,7 @@ export function createDocEditor(
       if (tr) live.view.dispatch(tr);
     },
     revealCaret: () => live.view.dispatch(live.state.tr.scrollIntoView()),
+    showCaret: () => void scrollToCaret(live.view),
     focusHeading: (index, atEnd = false) => {
       let position = -1;
       let count = 0;
@@ -717,6 +724,13 @@ function scrollToCaret(view: EditorView): boolean {
     }
   }
   return true;
+}
+
+/** Whether the selection is the whole text, as after "Select all". */
+function everythingSelected(state: EditorState): boolean {
+  const { from, to } = state.selection;
+  if (state.doc.content.size < 3 || from === to) return false;
+  return from <= Selection.atStart(state.doc).from && to >= Selection.atEnd(state.doc).to;
 }
 
 /** WebKit puts the caret at the start of the page when focus comes back to it,
