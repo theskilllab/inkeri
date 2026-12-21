@@ -398,16 +398,79 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin: 0.1em 0;
+  /* The room between items is in the height of their lines, not around
+     them: what is selected is drawn line by line, and room around an item
+     shows as a thin line through it. */
+  line-height: calc(1.65em + 0.2em);
   padding-left: calc(6px + var(--indent, 0) * 1ch);
 }
 
-/* What a line is dragged by; see `drag.ts`. A finger on them moves the line
-   and not the page. */
-.odoc .odoc-fold,
-.odoc .odoc-li-marker,
-.odoc .odoc-box {
+/* What a line is dragged by; see `drag.ts`. It is in the room the page has
+   beside its text, and a finger on it moves the line and not the page. */
+.odoc-grip {
+  position: fixed;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 26px;
+  border-radius: 5px;
+  color: var(--muted, #6b7785);
+  opacity: 0.55;
+  cursor: grab;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.odoc-grip[hidden] {
+  display: none;
+}
+
+.odoc-grip[data-side="right"] {
+  width: 22px;
+  height: 32px;
+}
+
+@media (any-hover: hover) {
+  .odoc-grip:hover {
+    background: var(--hover, #e8ecef);
+    opacity: 1;
+  }
+}
+
+/* The line under the pointer while it is dragged. */
+.odoc.odoc-card {
+  position: fixed;
+  z-index: 21;
+  box-sizing: border-box;
+  padding: 2px 8px 2px var(--odoc-gutter);
+  margin-left: calc(0px - var(--odoc-gutter));
+  border-radius: 8px;
+  background: var(--bg, #fff);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--line, #dfe4ea);
+  opacity: 0.94;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.odoc.odoc-card > * {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.odoc-card-more {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent, #0b6b6b);
+  color: #fff;
+  font: 600 11px/1.4 var(--sans, ui-sans-serif, system-ui, sans-serif);
 }
 
 .odoc .is-lifted {
@@ -432,7 +495,6 @@ html[data-dragging] * {
 
 .odoc .odoc-li-marker {
   flex: none;
-  cursor: grab;
   min-width: 12px;
   text-align: center;
   color: var(--odoc-muted);
