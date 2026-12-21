@@ -3914,7 +3914,9 @@ html[data-scanning] body > :not(.scan-view) {
 
 .app[data-phone="true"] .format-keyboard {
   position: sticky;
-  right: 0;
+  /* To the edge of the bar, over the room it has inside. */
+  right: calc(0px - var(--s2));
+  margin-right: calc(0px - var(--s2));
   flex: none;
   margin-left: auto;
   border-radius: 0;

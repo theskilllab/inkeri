@@ -441,6 +441,19 @@ async function phone() {
     check("a tap is kept in view when the window shrinks instead", at.caretTop >= 0 && at.caretBottom >= 0, JSON.stringify(at));
   }
   check("with a button to put the keyboard away", await page.locator(".format-keyboard").isVisible());
+  // A finger cannot hover: the grip is by the line with the caret, at the right.
+  const handle = await page.locator(".odoc-grip").boundingBox();
+  const tapped = await page.evaluate(() => {
+    const { anchorNode } = getSelection();
+    const line = (anchorNode instanceof Element ? anchorNode : anchorNode.parentElement).closest(".odoc > *").getBoundingClientRect();
+    return { top: line.top, bottom: line.bottom };
+  });
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/grip-phone.png` });
+  // WebKit on a desktop takes itself for one with a mouse, whatever it is told.
+  if (process.env.ENGINE !== "webkit") {
+    check("on a phone the grip is by the caret's line, at the right edge", handle !== null && handle.x + handle.width > 360 && handle.x + handle.width <= 390 &&
+      handle.y + handle.height / 2 > tapped.top && handle.y + handle.height / 2 < tapped.bottom, JSON.stringify([handle, tapped]));
+  }
   await page.locator(".format-keyboard").tap();
   check("which takes the caret out of the text", await page.evaluate(() => !document.querySelector(".ProseMirror").contains(document.activeElement) && document.activeElement === document.body));
   await page.setViewportSize({ width: 390, height: 780 });
@@ -834,8 +847,15 @@ try {
     const box = await locator.boundingBox();
     return [box.x + box.width / 2, box.y + box.height / 2];
   };
-  const dragTo = async (handle, target, below = false) => {
-    const [x, y] = await middle(handle);
+  // The pointer over a line shows its grip, in the room to the left of it.
+  const gripOf = async (line) => {
+    const box = await line.boundingBox();
+    await page.mouse.move(box.x + 60, box.y + box.height / 2);
+    await page.locator(".odoc-grip").waitFor({ state: "visible" });
+    return page.locator(".odoc-grip");
+  };
+  const dragTo = async (line, target, below = false) => {
+    const [x, y] = await middle(await gripOf(line));
     const to = await target.boundingBox();
     await page.mouse.move(x, y);
     await page.mouse.down();
@@ -843,28 +863,49 @@ try {
     await page.mouse.move(x + 4, below ? to.y + to.height - 2 : to.y + 2, { steps: 6 });
     await page.waitForTimeout(80);
   };
-  await dragTo(page.locator(".odoc-li", { hasText: "c" }).locator(".odoc-box"), page.locator(".odoc-li", { hasText: "a" }));
-  check("a line shows where a dragged item would go", await page.locator(".odoc-drop").isVisible() && (await page.locator(".odoc-li.is-lifted").count()) === 1);
+  const unmoved = await page.locator(".odoc").evaluate((doc) => [doc.getBoundingClientRect().left, doc.querySelector(".odoc-h-text").getBoundingClientRect().left]);
+  const grip = await (await gripOf(page.locator(".odoc-h", { hasText: "Two" }))).boundingBox();
+  const arrow = await page.locator(".odoc-h", { hasText: "Two" }).locator(".odoc-fold").boundingBox();
+  const after = await page.locator(".odoc").evaluate((doc) => [doc.getBoundingClientRect().left, doc.querySelector(".odoc-h-text").getBoundingClientRect().left]);
+  check("a heading's grip is left of its arrow, inside the page, and moves nothing", grip.x + grip.width <= arrow.x + 1 && grip.x >= unmoved[0] &&
+    JSON.stringify(unmoved) === JSON.stringify(after), JSON.stringify([grip, arrow, unmoved, after]));
+  check("with a hand for a pointer", (await page.locator(".odoc-grip").evaluate((node) => getComputedStyle(node).cursor)) === "grab");
+  await page.keyboard.type("x");
+  check("typing takes the grip away", !(await page.locator(".odoc-grip").isVisible()));
+  await page.keyboard.press("Backspace");
+  await dragTo(page.locator(".odoc-li", { hasText: "c" }), page.locator(".odoc-li", { hasText: "a" }));
+  check("a line shows where a dragged item would go, and the item is under the pointer", await page.locator(".odoc-drop").isVisible() && (await page.locator(".odoc-li.is-lifted").count()) === 1 && (await page.locator(".odoc-card .odoc-li").count()) === 1);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/drag.png` });
   await page.mouse.up();
   check("and there it goes, not ticked by the way", await settled("* One\nbody one\n* Two\n- [ ] c\n- [ ] a\n- [ ] b\n* Three\n"), await body());
-  check("with nothing left of the drag", (await page.locator(".odoc-drop, .is-lifted").count()) === 0);
+  check("with nothing left of the drag", (await page.locator(".odoc-drop, .is-lifted, .odoc-card").count()) === 0);
   await page.locator(".odoc-li", { hasText: "b" }).locator(".odoc-box").click();
   check("a click on a checkbox still ticks it", await settled("* One\nbody one\n* Two\n- [ ] c\n- [ ] a\n- [X] b\n* Three\n"), await body());
-  await dragTo(page.locator(".odoc-h", { hasText: "Two" }).locator(".odoc-fold"), page.locator(".odoc-h", { hasText: "One" }));
+  await dragTo(page.locator(".odoc-h", { hasText: "Two" }), page.locator(".odoc-h", { hasText: "One" }));
   await page.mouse.up();
-  check("a heading is dragged by its arrow, with all under it", await settled("* Two\n- [ ] c\n- [ ] a\n- [X] b\n* One\nbody one\n* Three\n"), await body());
+  check("a heading is dragged with all under it", await settled("* Two\n- [ ] c\n- [ ] a\n- [X] b\n* One\nbody one\n* Three\n"), await body());
   check("and is not folded by that", (await page.locator(".odoc-h.is-folded").count()) === 0);
   await page.locator(".odoc-h", { hasText: "Two" }).locator(".odoc-fold").click();
-  await dragTo(page.locator(".odoc-h", { hasText: "Two" }).locator(".odoc-fold"), page.locator(".odoc-h", { hasText: "Three" }), true);
+  await dragTo(page.locator(".odoc-h", { hasText: "Two" }), page.locator(".odoc-h", { hasText: "Three" }), true);
   await page.mouse.up();
   check("a folded one stays folded where it is dropped", (await settled("* One\nbody one\n* Three\n* Two\n- [ ] c\n- [ ] a\n- [X] b\n")) &&
     (await page.locator(".odoc-h.is-folded", { hasText: "Two" }).count()) === 1 && (await page.locator(".odoc-li:visible").count()) === 0, await body());
-  await dragTo(page.locator(".odoc-h", { hasText: "One" }).locator(".odoc-fold"), page.locator(".odoc-h", { hasText: "Three" }));
+  await dragTo(page.locator(".odoc-h", { hasText: "One" }), page.locator(".odoc-h", { hasText: "Three" }));
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await page.waitForTimeout(200);
   check("Escape leaves it where it was", (await body()).startsWith("* One\nbody one\n* Three\n") && (await page.locator(".odoc-h.is-folded").count()) === 1);
+  // A line of text has a grip too, and a press on text is never a drag.
+  await dragTo(page.locator(".odoc-p", { hasText: "body one" }), page.locator(".odoc-h", { hasText: "Three" }), true);
+  await page.mouse.up();
+  check("a line of text is dragged as well", (await settled("* One\n* Three\nbody one\n* Two\n- [ ] c\n- [ ] a\n- [X] b\n")), await body());
+  const words = await page.locator(".odoc-p", { hasText: "body one" }).boundingBox();
+  await page.mouse.move(words.x + 20, words.y + words.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(words.x + 20, words.y - 40, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  check("a press on the text itself moves nothing", (await body()) === "* One\n* Three\nbody one\n* Two\n- [ ] c\n- [ ] a\n- [X] b\n" && (await page.locator(".odoc-card").count()) === 0, await body());
   await saved();
 
   // Search
