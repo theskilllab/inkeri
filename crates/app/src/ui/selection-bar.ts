@@ -1,5 +1,9 @@
 // The small toolbar beside selected text, so that formatting does not need a
 // trip to the top of the window.
+//
+// Not on a touch screen: the system has its own menu there and handles to
+// pull the selection by, and a toolbar beside the text is in the way of
+// both. The formatting bar has the same buttons.
 
 import type { Editor } from "@tiptap/core";
 import { NodeSelection } from "@tiptap/pm/state";
@@ -23,8 +27,6 @@ export interface SelectionAction {
 }
 
 const GAP = 8;
-/** Room for the handles of a touch selection. */
-const TOUCH_GAP = 14;
 
 /**
  * Follows `editor`, which scrolls inside `region`; returns what removes the
@@ -92,11 +94,9 @@ export function attachSelectionBar(
     if (away) return;
     const height = bar.offsetHeight;
     const above = text.top - height - GAP;
-    // The system shows its own menu above what a finger selects.
-    const touch = window.matchMedia("(pointer: coarse)").matches;
-    const below = text.bottom + (touch ? TOUCH_GAP : GAP);
+    const below = text.bottom + GAP;
     const fits = (at: number) => at >= top && at + height <= bottom - GAP;
-    const wanted = (touch ? [below, above] : [above, below]).find(fits);
+    const wanted = [above, below].find(fits);
     // A selection that fills the screen has it over its last lines.
     bar.style.top = `${Math.round(wanted ?? bottom - height - GAP)}px`;
     const left = text.left + text.width / 2 - bar.offsetWidth / 2;
@@ -104,7 +104,8 @@ export function attachSelectionBar(
   };
 
   const update = () => {
-    const what = editor.isFocused && !selecting ? selected() : null;
+    const touch = window.matchMedia("(pointer: coarse)").matches;
+    const what = editor.isFocused && !selecting && !touch ? selected() : null;
     if (what?.key !== dismissed) dismissed = "";
     bar.hidden = !what || dismissed !== "";
     if (bar.hidden) return;

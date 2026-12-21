@@ -428,9 +428,13 @@
   display: none;
 }
 
-.odoc-grip[data-side="right"] {
-  width: 22px;
-  height: 32px;
+/* More to press on for a finger, without it being any larger. */
+@media (pointer: coarse) {
+  .odoc-grip::before {
+    position: absolute;
+    inset: -9px -3px -9px -16px;
+    content: "";
+  }
 }
 
 @media (any-hover: hover) {
@@ -452,25 +456,21 @@
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18), 0 0 0 1px var(--line, #dfe4ea);
   opacity: 0.94;
   pointer-events: none;
-  white-space: nowrap;
+  max-height: 45vh;
   overflow: hidden;
 }
 
-.odoc.odoc-card > * {
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.odoc.odoc-card[data-long] {
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(#000 calc(100% - 48px), transparent);
 }
 
-.odoc-card-more {
-  position: absolute;
-  top: 4px;
-  right: 8px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--accent, #0b6b6b);
-  color: #fff;
-  font: 600 11px/1.4 var(--sans, ui-sans-serif, system-ui, sans-serif);
+.odoc.odoc-card > :first-child {
+  margin-top: 0;
+}
+
+.odoc.odoc-card > :last-child {
+  margin-bottom: 0;
 }
 
 .odoc .is-lifted {

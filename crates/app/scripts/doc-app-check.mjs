@@ -229,14 +229,37 @@ try {
   const aside = (deltaX) => tablet.evaluate((by) => {
     document.querySelector(".odoc").dispatchEvent(new WheelEvent("wheel", { deltaX: by, bubbles: true, cancelable: true }));
   }, deltaX);
+  // The shape of the window says how it lies as well. A window that changes
+  // its size brings the caret into view for a while; that is let pass.
+  const size = tablet.viewportSize();
+  await tablet.setViewportSize({ width: size.height, height: size.width });
+  await tablet.waitForTimeout(1800);
+  const upright = await at();
   await aside(-40);
   await tablet.waitForTimeout(300);
-  check("upright, a turn to the side moves nothing", (await at()) === 350, String(await at()));
-  for (const [angle, by, wanted] of [[90, 40, 390], [270, 40, 350]]) {
-    await tablet.evaluate((value) => Object.defineProperty(screen, "orientation", { value: { angle: value }, configurable: true }), angle);
+  check("upright, a turn to the side moves nothing", (await at()) === upright, `${upright} ${await at()}`);
+  await tablet.setViewportSize(size);
+  await tablet.waitForTimeout(1800);
+  const movedBy = async (by) => {
+    const from = await at();
     await aside(by);
     await tablet.waitForTimeout(300);
-    check(`turned by ${angle}, it scrolls the note`, (await at()) === wanted, String(await at()));
+    return (await at()) - from;
+  };
+  for (const [angle, wanted] of [[90, 40], [270, -40]]) {
+    await tablet.evaluate((value) => Object.defineProperty(screen, "orientation", { value: { angle: value }, configurable: true }), angle);
+    const went = await movedBy(40);
+    check(`turned by ${angle}, it scrolls the note`, went === wanted, String(went));
+  }
+  // What the window says counts for more: in the app the screen was seen to
+  // say 90 whichever way the iPad lay, and 0 once it was turned over.
+  for (const [angle, said, wanted] of [[-90, 90, -40], [90, 90, 40], [90, 0, 40]]) {
+    await tablet.evaluate(([value, screens]) => {
+      Object.defineProperty(window, "orientation", { value, configurable: true });
+      Object.defineProperty(screen, "orientation", { value: { angle: screens }, configurable: true });
+    }, [angle, said]);
+    const went = await movedBy(40);
+    check(`with the window turned by ${angle} and the screen saying ${said}, it goes by the window`, went === wanted, String(went));
   }
   await ipad.close();
 
