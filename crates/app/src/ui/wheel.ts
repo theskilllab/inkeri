@@ -41,10 +41,27 @@ function scroller(target: EventTarget | null, dx: number, dy: number): HTMLEleme
   return null;
 }
 
-/** How far the screen is turned from the way the device is built: 0, 90, 180 or 270. */
+/**
+ * How far the screen is turned from the way the device is built: 0, 90, 180
+ * or 270. An iPad is asked the old way first: in the app its
+ * `screen.orientation` was seen to say 90 for both ways of lying sideways,
+ * and 0 after it was turned over.
+ */
 function turnedBy(): number {
-  const angle = screen.orientation?.angle ?? (window as { orientation?: number }).orientation ?? 0;
+  const old = (window as { orientation?: unknown }).orientation;
+  const angle = typeof old === "number" ? old : (screen.orientation?.angle ?? 0);
   return (angle + 360) % 360;
+}
+
+/** Whether the screen lies sideways, by its angle or, failing that, its shape. */
+function sideways(angle: number): boolean {
+  return angle === 90 || angle === 270 || window.innerWidth > window.innerHeight;
+}
+
+/** Both ways the angle can be read, for a bug report. */
+function angles(): string {
+  const old = (window as { orientation?: unknown }).orientation;
+  return `window ${typeof old === "number" ? old : "none"}, screen ${screen.orientation?.angle ?? "none"} ${screen.orientation?.type ?? ""}`.trim();
 }
 
 const seen = { turns: 0, bySystem: 0, byApp: 0, nowhere: 0, sideways: 0, turned: 0, last: [] as string[] };
@@ -54,7 +71,7 @@ export function wheelReport(): string {
   const { turns, bySystem, byApp, nowhere, sideways, turned, last } = seen;
   return [
     `wheel: ${turns} turns, ${bySystem} scrolled by the system, ${byApp} by the app, ${nowhere} with nothing to scroll`,
-    `${sideways} to the side, ${turned} of them taken as up or down; screen turned by ${turnedBy()}`,
+    `${sideways} to the side, ${turned} of them taken as up or down; screen turned by ${turnedBy()} (${angles()})`,
     ...last,
   ].join("\n");
 }
@@ -120,10 +137,11 @@ export function followWheel(): void {
       const toSide = Math.abs(dx) > 4 * Math.abs(dy);
       if (toSide) seen.sideways += 1;
       const angle = turnedBy();
-      if (!panel && toSide && (angle === 90 || angle === 270)) {
+      if (!panel && toSide && sideways(angle)) {
         // Which way is down was found by trying: with the screen turned by
-        // 90, a turn that goes down upright comes as one to the right.
-        const down = angle === 90 ? dx : -dx;
+        // 90, a turn that goes down upright comes as one to the right, and
+        // turned the other way as one to the left.
+        const down = angle === 270 ? -dx : dx;
         panel = scroller(under, 0, down);
         if (panel) {
           [byX, byY] = [0, down];

@@ -60,6 +60,8 @@ export function attachSwipes(swipes: Swipes): void {
       start = null;
       sideways = false;
       if (event.touches.length !== 1 || !(event.target instanceof Element)) return;
+      // The grip a line is dragged by is at the edge too; see `doc/drag.ts`.
+      if (event.target.closest(".odoc-grip")) return;
       start = {
         x: touch.clientX,
         y: touch.clientY,

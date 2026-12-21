@@ -417,9 +417,10 @@ async function phone() {
   at = await seen();
   check("and while typing on", fits(at) && at.scrolled === 0, JSON.stringify(at));
   await page.keyboard.press("Shift+Home");
-  await page.locator(".selection-bar").waitFor();
+  await page.waitForTimeout(150);
   at = await seen();
-  check("the toolbar is above the keyboard", at.bar[0] >= 0 && at.bar[1] >= 0, JSON.stringify(at));
+  // The system's own menu and handles are there, and the bar at the bottom.
+  check("a touch screen has no toolbar beside what is selected", at.bar === null && (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)), JSON.stringify(at));
   if (process.env.SCREENSHOT_PHONE) await page.locator(".toast").waitFor({ state: "detached" });
   if (process.env.SCREENSHOT_PHONE) await page.screenshot({ path: process.env.SCREENSHOT_PHONE });
   // Where the window itself is made smaller for the keyboard, nothing tells
@@ -441,17 +442,17 @@ async function phone() {
     check("a tap is kept in view when the window shrinks instead", at.caretTop >= 0 && at.caretBottom >= 0, JSON.stringify(at));
   }
   check("with a button to put the keyboard away", await page.locator(".format-keyboard").isVisible());
-  // A finger cannot hover: the grip is by the line with the caret, at the right.
+  // A finger cannot hover: the grip is by the line with the caret, left of it.
   const handle = await page.locator(".odoc-grip").boundingBox();
   const tapped = await page.evaluate(() => {
     const { anchorNode } = getSelection();
     const line = (anchorNode instanceof Element ? anchorNode : anchorNode.parentElement).closest(".odoc > *").getBoundingClientRect();
-    return { top: line.top, bottom: line.bottom };
+    return { top: line.top, bottom: line.bottom, left: line.left };
   });
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/grip-phone.png` });
   // WebKit on a desktop takes itself for one with a mouse, whatever it is told.
   if (process.env.ENGINE !== "webkit") {
-    check("on a phone the grip is by the caret's line, at the right edge", handle !== null && handle.x + handle.width > 360 && handle.x + handle.width <= 390 &&
+    check("on a phone the grip is by the caret's line, to the left of the text", handle !== null && handle.x >= 0 && handle.x + handle.width <= tapped.left &&
       handle.y + handle.height / 2 > tapped.top && handle.y + handle.height / 2 < tapped.bottom, JSON.stringify([handle, tapped]));
   }
   await page.locator(".format-keyboard").tap();
@@ -882,6 +883,8 @@ try {
   await page.locator(".odoc-li", { hasText: "b" }).locator(".odoc-box").click();
   check("a click on a checkbox still ticks it", await settled("* One\nbody one\n* Two\n- [ ] c\n- [ ] a\n- [X] b\n* Three\n"), await body());
   await dragTo(page.locator(".odoc-h", { hasText: "Two" }), page.locator(".odoc-h", { hasText: "One" }));
+  check("all of it is under the pointer, not its first line alone", (await page.locator(".odoc-card > *").count()) === 4 && (await page.locator(".odoc-card .odoc-li").count()) === 3);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/drag-all.png` });
   await page.mouse.up();
   check("a heading is dragged with all under it", await settled("* Two\n- [ ] c\n- [ ] a\n- [X] b\n* One\nbody one\n* Three\n"), await body());
   check("and is not folded by that", (await page.locator(".odoc-h.is-folded").count()) === 0);

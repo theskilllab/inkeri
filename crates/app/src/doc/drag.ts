@@ -2,10 +2,10 @@
 // under it, a list item with its sub-items, or a line of text.
 //
 // A line is taken by its grip and by nothing else, so that a press on text
-// is always for writing. With a mouse the grip shows beside the line the
-// pointer is over, in the room the page has to the left of it. A finger
-// cannot hover, so there it shows for the line the caret is in, at the
-// right edge, where a thumb reaches it. A line shows where it would go.
+// is always for writing. The grip is in the room the page has to the left
+// of the line: with a mouse beside the line the pointer is over, and, as a
+// finger cannot hover, on a touch screen beside the line the caret is in.
+// What is dragged follows the pointer, and a line shows where it would go.
 //
 // Pointer events, so a mouse and a finger do the same; the grip takes no
 // part in scrolling by touch (`touch-action` in `doc.css`).
@@ -36,7 +36,7 @@ interface Drag {
   /** Escape was pressed: it goes nowhere, whatever is done until it is let go. */
   given: boolean;
   line: HTMLElement | null;
-  /** A picture of the line, under the pointer. */
+  /** A picture of what is dragged, under the pointer. */
   card: HTMLElement | null;
   /** How far the pointer is below the top of the card. */
   held: number;
@@ -102,14 +102,11 @@ export function dragPlugin(): Plugin {
         const page = dom.getBoundingClientRect();
         const style = getComputedStyle(line!);
         const first = Number.parseFloat(style.lineHeight) || box.height;
-        grip.dataset.side = hovers.matches ? "left" : "right";
         // To the left of what the line has there itself: the fold arrow of a
         // heading is in the gutter, a bullet in the line.
         const gutter = Number.parseFloat(getComputedStyle(dom).getPropertyValue("--odoc-gutter")) || 0;
-        const left = hovers.matches
-          ? Math.max(page.left + 2, box.left - (line!.classList.contains("odoc-h") ? gutter : 4) - grip.offsetWidth)
-          : page.right - grip.offsetWidth - 2;
-        grip.style.left = `${left}px`;
+        const left = box.left - (line!.classList.contains("odoc-h") ? gutter : 4) - grip.offsetWidth;
+        grip.style.left = `${Math.max(page.left, left)}px`;
         grip.style.top = `${box.top + Number.parseFloat(style.paddingTop || "0") + (first - grip.offsetHeight) / 2}px`;
       };
 
@@ -156,14 +153,9 @@ export function dragPlugin(): Plugin {
         drag = null;
       };
 
-      const show = () => {
+      /** Where it would go now, and the card and the line that show it. */
+      const aim = () => {
         if (!drag?.active || drag.given) return;
-        const scroller = dom.closest<HTMLElement>(".editor-region");
-        if (scroller) {
-          const box = scroller.getBoundingClientRect();
-          const over = drag.y < box.top + EDGE ? drag.y - box.top - EDGE : drag.y > box.bottom - EDGE ? drag.y - box.bottom + EDGE : 0;
-          if (over !== 0) scroller.scrollTop += Math.max(-SPEED, Math.min(SPEED, over / 3));
-        }
         const { index, top } = place(drag.y);
         // Onto itself is no move.
         drag.to = index >= drag.from && index <= drag.end ? null : index;
@@ -175,6 +167,18 @@ export function dragPlugin(): Plugin {
           drag.line.style.left = `${page.left}px`;
           drag.line.style.width = `${page.width}px`;
         }
+      };
+
+      /** Every frame, as the page scrolls under a pointer that is held still. */
+      const show = () => {
+        if (!drag?.active || drag.given) return;
+        const scroller = dom.closest<HTMLElement>(".editor-region");
+        if (scroller) {
+          const box = scroller.getBoundingClientRect();
+          const over = drag.y < box.top + EDGE ? drag.y - box.top - EDGE : drag.y > box.bottom - EDGE ? drag.y - box.bottom + EDGE : 0;
+          if (over !== 0) scroller.scrollTop += Math.max(-SPEED, Math.min(SPEED, over / 3));
+        }
+        aim();
         drag.frame = window.requestAnimationFrame(show);
       };
 
@@ -191,17 +195,13 @@ export function dragPlugin(): Plugin {
           // As the page, for the looks of what is in it.
           card.className = "odoc odoc-card";
           card.style.left = `${box.left}px`;
-          card.style.width = `${Math.min(box.width, 420)}px`;
-          card.append(first.cloneNode(true));
-          if (held.lifted.length > 1) {
-            const more = document.createElement("span");
-            more.className = "odoc-card-more";
-            more.textContent = `+${held.lifted.length - 1}`;
-            card.append(more);
-          }
+          card.style.width = `${box.width}px`;
+          // All of it, as it is on the page; what is too long fades out.
+          for (const line of held.lifted) card.append(line.cloneNode(true));
           held.held = Math.max(0, Math.min(box.height, held.y - box.top));
           card.style.top = `${held.y - held.held}px`;
           document.body.append(card);
+          if (card.scrollHeight > card.clientHeight + 1) card.dataset.long = "";
           held.card = card;
         }
         for (const line of held.lifted) line.classList.add("is-lifted");
@@ -240,11 +240,17 @@ export function dragPlugin(): Plugin {
           if (!far) return;
           lift(drag);
         }
+        // Not left to the next frame: it may be let go before that.
+        aim();
         event.preventDefault();
       };
 
       const onUp = (event: PointerEvent) => {
         if (!drag || event.pointerId !== drag.pointer) return;
+        if (event.type === "pointerup") {
+          drag.y = event.clientY;
+          aim();
+        }
         const { active, given, from, end, to } = drag;
         stop();
         if (!active) return;
